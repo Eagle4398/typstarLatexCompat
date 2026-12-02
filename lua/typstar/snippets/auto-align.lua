@@ -205,17 +205,20 @@ local function get_segment_context(opts)
     }
 end
 
--- requires a complete list of operators
-local function max_match_from_ops(txt, ops, sorted_ops)
-    if not sorted_ops then
-        sorted_ops = {}
-        if ops then
-            for _, v in ipairs(ops) do
-                table.insert(sorted_ops, v)
-            end
-            table.sort(sorted_ops, function(a, b) return #a > #b end)
-        end
+---@param op_list string[]
+---@return string[]
+local function sort_ops_desc(op_list)
+    local sorted = {}
+    for _, v in ipairs(op_list) do
+        table.insert(sorted, v)
     end
+    table.sort(sorted, function(a, b) return #a > #b end)
+    return sorted
+end
+
+-- requires a complete list of operators
+local function max_match_from_ops(txt, op_list, sorted_ops)
+    if not sorted_ops then sorted_ops = op_list and sort_ops_desc(op_list) or {} end
     local results = {}
     local matched_mask = {}
     for j = 1, #txt do
@@ -245,36 +248,95 @@ local function max_match_from_ops(txt, ops, sorted_ops)
             start_search = idx + 1
         end
     end
+    table.sort(results, function(a, b) return a[2] < b[2] end)
     return results
 end
 
----@return { results: table, start_boundary: TSNode?, end_boundary: TSNode?, container: TSNode? }
-local function collect_ops_between_last_breaks(target_ops)
-    local ctx = get_segment_context({ segment_offset = -1 })
-    if not ctx then return { results = {}, start_boundary = nil, end_boundary = nil, container = nil } end
+---@class AttachSlot
+---@field kind 'prepend' | 'after_op'
+---@field op string?
+---@field row integer 0-indexed buffer row
+---@field col integer 0-indexed start column
+---@field end_col integer 0-indexed end column (exclusive)
 
-    -- Sort operators by length descending for maximal matching
-    local sorted_ops = {}
-    for _, v in ipairs(target_ops) do
-        table.insert(sorted_ops, v)
-    end
-    table.sort(sorted_ops, function(a, b) return #a > #b end)
+--- Extract all operator match locations from a segment context in document order.
+---@param ctx SegmentContext
+---@param op_list string[]
+---@return AttachSlot[]
+local function get_op_locations(ctx, op_list)
+    local sorted_ops = sort_ops_desc(op_list)
+    ---@type AttachSlot[]
+    local locations = {}
 
-    local results = {}
     for _, seg_node in ipairs(ctx.nodes) do
         local matches = max_match_from_ops(seg_node.text, nil, sorted_ops)
         for _, match in ipairs(matches) do
-            table.insert(results, { match[1], seg_node.sr, seg_node.sc + match[2] })
+            local op = match[1]
+            local col = seg_node.sc + match[2]
+            table.insert(locations, {
+                kind = 'after_op',
+                op = op,
+                row = seg_node.sr,
+                col = col,
+                end_col = col + #op,
+            })
         end
     end
 
-    return {
-        results = results,
-        start_boundary = ctx.start_boundary,
-        end_boundary = ctx.end_boundary,
-        container = ctx.container,
-    }
+    return locations
 end
+
+--- Find the line-start prepend slot (before the first non-whitespace char in the segment).
+---@param ctx SegmentContext
+---@return AttachSlot?
+local function get_prepend_location(ctx)
+    local start_row, start_col = ctx.start_pos[1], ctx.start_pos[2]
+    local end_row, end_col = ctx.end_pos[1], ctx.end_pos[2]
+
+    for r = start_row, end_row do
+        local line = vim.api.nvim_buf_get_lines(ctx.bufnr, r, r + 1, false)[1]
+        if line then
+            local search_from = (r == start_row) and (start_col + 1) or 1
+            local search_to = (r == end_row) and end_col or #line
+            if search_from <= search_to then
+                local sub = line:sub(search_from, search_to)
+                local first_char_rel = sub:find('%S')
+                if first_char_rel then
+                    local col = search_from + first_char_rel - 2
+                    return {
+                        kind = 'prepend',
+                        op = nil,
+                        row = r,
+                        col = col,
+                        end_col = col,
+                    }
+                end
+            end
+        end
+    end
+    return nil
+end
+
+--- Return all valid ampersand attach slots for a segment in left-to-right order,
+--- starting with the line-prepend slot followed by each matched operator slot.
+---@param ctx SegmentContext
+---@param op_list string[]
+---@return AttachSlot[]
+local function get_attach_slots(ctx, op_list)
+    ---@type AttachSlot[]
+    local slots = {}
+    local prepend = get_prepend_location(ctx)
+    if prepend then table.insert(slots, prepend) end
+    for _, loc in ipairs(get_op_locations(ctx, op_list)) do
+        table.insert(slots, loc)
+    end
+    return slots
+end
+
+--- Find all existing '&' locations in a segment.
+---@param ctx SegmentContext
+---@return AttachSlot[]
+local function find_ampersands(ctx) return get_op_locations(ctx, { '&' }) end
 
 return {
     helper.snip('(\\S)\\s+ali', '<> \\\n <> & <>', { helper.cap(1), i(1, '='), tp.visual(2) }, in_math, nil, {
@@ -284,25 +346,19 @@ return {
                 post = function(snippet)
                     local root = snippet.parent
                     local first_node = root.insert_nodes and root.insert_nodes[1]
-                    local scan_result = collect_ops_between_last_breaks(ops)
-                    local ops_in_segment = scan_result.results
-                    local start_bound = scan_result.start_boundary
+                    local ctx = get_segment_context({ segment_offset = -1 })
+                    if not ctx then return end
 
                     -- If an ampersand already exists in this segment, we don't need to add another.
-                    local has_amp = false
-                    for _, a in ipairs(ops_in_segment) do
-                        if a[1] == '&' then
-                            has_amp = true
-                            break
-                        end
-                    end
+                    if #find_ampersands(ctx) > 0 then return end
 
-                    if has_amp then return end
+                    local slots = get_attach_slots(ctx, ops)
 
                     -- Determine alignment target based on the snippet's first input value.
                     local first_val = first_node:get_text()[1]
                     local op_match = max_match_from_ops(first_val, ops)
                     if op_match and op_match[1] then first_val = op_match[1][1] end
+                    ---@type AttachSlot?
                     local target = nil
 
                     local function is_in(val, list)
@@ -315,68 +371,41 @@ return {
                     -- Alignment Strategy:
                     if is_in(first_val, ops1) then
                         -- For CHAINS (ops1), we align to the FIRST operator of that type.
-                        for _, a in ipairs(ops_in_segment) do
-                            if is_in(a[1], ops1) then
-                                target = a
+                        for _, slot in ipairs(slots) do
+                            if slot.kind == 'after_op' and is_in(slot.op, ops1) then
+                                target = slot
                                 break
                             end
                         end
                     else
                         -- For INEQUALITIES (ops2) or defaults, we align to the LAST operator.
-                        for i = #ops_in_segment, 1, -1 do
-                            local a = ops_in_segment[i]
-                            if is_in(a[1], ops2) then
-                                target = a
+                        for idx = #slots, 1, -1 do
+                            local slot = slots[idx]
+                            if slot.kind == 'after_op' and is_in(slot.op, ops2) then
+                                target = slot
                                 break
                             end
                         end
                     end
 
-                    local row, column, line, outline
+                    if not target and slots[1] and slots[1].kind == 'prepend' then target = slots[1] end
+                    if not target then return end
 
-                    if target then
-                        -- We found an operator to align with.
-                        row = target[2]
-                        column = target[3] + #target[1] -- Place ampersand AFTER the operator.
-                        line = vim.api.nvim_buf_get_lines(0, row, row + 1, false)[1]
-                        outline = line:sub(1, column) .. ' &' .. line:sub(column + 1)
-                    elseif start_bound then
-                        -- Fallback: No operators found. Align to the first symbol in the segment.
-                        local sr, sc, er, ec = start_bound:range()
-                        local eb = scan_result.end_boundary
-                        if not eb then return end
-                        local br, bc = eb:range()
+                    local row = target.row
+                    local line = vim.api.nvim_buf_get_lines(ctx.bufnr, row, row + 1, false)[1]
+                    if not line then return end
 
-                        -- Determine the row/col where the actual mathematical content starts.
-                        -- If bounded by the container itself (math or group), skip the header char (e.g. '$' or '(').
-                        -- If bounded by a linebreak, skip the '\'.
-                        local is_container = (start_bound == scan_result.container)
-                        local start_row = is_container and sr or er
-                        local start_col = is_container and sc + 1 or ec
-
-                        for r = start_row, br do
-                            local l = vim.api.nvim_buf_get_lines(0, r, r + 1, false)[1]
-                            if l then
-                                -- Skip the boundary itself if we are on its line.
-                                local search_from = (r == start_row) and start_col + 1 or 1
-                                local sub = l:sub(search_from)
-                                local first_char_rel = sub:find('%S') -- Find first non-whitespace character.
-                                if first_char_rel then
-                                    row = r
-                                    column = search_from + first_char_rel - 1
-                                    line = l
-                                    -- Prepend '& ' before the first symbol.
-                                    outline = l:sub(1, column - 1) .. '& ' .. l:sub(column)
-                                    break
-                                end
-                            end
-                        end
+                    local outline
+                    if target.kind == 'after_op' then
+                        outline = line:sub(1, target.end_col) .. ' &' .. line:sub(target.end_col + 1)
+                    else
+                        outline = line:sub(1, target.col) .. '& ' .. line:sub(target.col + 1)
                     end
 
-                    -- Final Buffer Modification
-                    if outline and row then
-                        vim.defer_fn(function() vim.api.nvim_buf_set_lines(0, row, row + 1, false, { outline }) end, 1)
-                    end
+                    vim.defer_fn(
+                        function() vim.api.nvim_buf_set_lines(ctx.bufnr, row, row + 1, false, { outline }) end,
+                        1
+                    )
                 end,
             },
         },
