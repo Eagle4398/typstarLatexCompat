@@ -48,6 +48,6 @@ lazy *args:
     fi
 
 # lint within lazy shell
-lazy-lint:
+lint-lazy:
     lua-language-server --check . --configpath "$LUARC"
     stylua --check .
