@@ -12,7 +12,7 @@ local i = ls.insert_node
 ---@type OpClass[]
 local DEFAULT_OP_CLASSES = {
     {
-        ops = { '<==>', '==>', '<==', 'arrow.l.r.double', 'arrow.r.double', 'arrow.l.double' },
+        ops = { '<==>', '==>', '<==', 'arrow.l.r', 'arrow.r', 'arrow.l' },
         attach_to_last = false,
     },
     { ops = { 'and', 'or', 'xor' }, attach_to_last = false },
@@ -275,53 +275,37 @@ local function sort_ops_desc(op_list)
     return sorted
 end
 
----@class OpMatch
----@field [1] string Matched operator string
----@field [2] integer 0-indexed byte offset within `txt`
+--- Check whether `txt` starts with `op` at a clean token boundary:
+---   - Exact match (`txt == op`), e.g. `"or"`, `"<==>"`
+---   - Symbol operator prefix (non-word last char like `=`, `+`, `<==>`)
+---   - Dotted Typst variant after a word operator (e.g. `"plus"` in `"plus.minus"`)
+---   - Whitespace after a word operator (e.g. `"and "` from snippet expansion)
+--- Rejects partial word prefixes such as `"or"` inside `"order"`.
+---@param txt string
+---@param op string
+---@return boolean
+local function starts_with_op(txt, op)
+    if txt:sub(1, #op) ~= op then return false end
+    if #txt == #op then return true end
 
---- Extract non-overlapping maximal operator matches from `txt` in left-to-right order.
---- Matches operators longest-first using a per-character boolean `claimed_chars` mask
---- so longer operators (e.g. `<==>`) claim their character span before shorter substring
---- operators (e.g. `==>`, `<==`, `=`) can match the same characters.
+    local is_word_op = op:sub(-1):match('[%w_]') ~= nil
+    if not is_word_op then return true end
+
+    local after_op = txt:sub(#op + 1, #op + 1)
+    return after_op == '.' or after_op:match('%s') ~= nil
+end
+
+--- Return the longest operator from `sorted_ops` that `txt` starts with.
 ---@param txt string
 ---@param op_list? string[]
 ---@param sorted_ops? string[] Pre-sorted longest-first operator list (avoids re-sorting)
----@return OpMatch[]
-local function extract_maximal_op_matches(txt, op_list, sorted_ops)
+---@return string?
+local function match_max_prefix_op(txt, op_list, sorted_ops)
     if not sorted_ops then sorted_ops = op_list and sort_ops_desc(op_list) or {} end
-    ---@type OpMatch[]
-    local results = {}
-    -- Per-character boolean mask tracking which 1-indexed positions in `txt` are already claimed.
-    local claimed_chars = {}
-    for j = 1, #txt do
-        claimed_chars[j] = false
-    end
     for _, op in ipairs(sorted_ops) do
-        local start_search = 1
-        while true do
-            local idx = txt:find(op, start_search, true)
-            if not idx then break end
-
-            local already_claimed = false
-            for pos = idx, idx + #op - 1 do
-                if claimed_chars[pos] then
-                    already_claimed = true
-                    break
-                end
-            end
-
-            if not already_claimed then
-                table.insert(results, { op, (idx - 1) })
-                -- Claim matched character span to prevent shorter operators from matching the same spot.
-                for pos = idx, idx + #op - 1 do
-                    claimed_chars[pos] = true
-                end
-            end
-            start_search = idx + 1
-        end
+        if starts_with_op(txt, op) then return op end
     end
-    table.sort(results, function(a, b) return a[2] < b[2] end)
-    return results
+    return nil
 end
 
 ---@class AttachSlot
@@ -332,8 +316,9 @@ end
 ---@field end_col integer 0-indexed end column (exclusive)
 
 --- Extract all operator match locations from a segment context in document order.
---- Inspects each node's full text (e.g. `"<==>"`, `"="`, `"+"`) with maximal matching
---- so shorter operators (`"==>"`, `"="`) do not falsely match inside longer ones (`"<==>"`).
+--- Matches each TS token's text by maximal prefix so longer operators (`<==>`) win
+--- over shorter prefixes (`<==`, `=`) and dotted variants (`arrow.r.double`, `plus.minus`)
+--- attach after the full token (`seg_node.ec`).
 ---@param ctx SegmentContext
 ---@param op_list string[]
 ---@return AttachSlot[]
@@ -343,16 +328,14 @@ local function get_op_locations(ctx, op_list)
     local locations = {}
 
     for _, seg_node in ipairs(ctx.nodes) do
-        local matches = extract_maximal_op_matches(seg_node.text, nil, sorted_ops)
-        for _, match in ipairs(matches) do
-            local op = match[1]
-            local col = seg_node.sc + match[2]
+        local op = match_max_prefix_op(seg_node.text, nil, sorted_ops)
+        if op then
             table.insert(locations, {
                 kind = 'after_op',
                 op = op,
                 row = seg_node.sr,
-                col = col,
-                end_col = col + #op,
+                col = seg_node.sc,
+                end_col = seg_node.ec,
             })
         end
     end
@@ -497,8 +480,8 @@ local function choose_attach_slot_index(slots, trigger_text, op_classes)
     if #slots == 0 or #op_classes == 0 then return nil end
 
     local all_ops = flatten_op_classes(op_classes)
-    local op_match = extract_maximal_op_matches(trigger_text, all_ops)
-    local trigger_op = (op_match and op_match[1]) and op_match[1][1] or trigger_text
+    local trimmed = trigger_text:match('^%s*(.-)%s*$') or ''
+    local trigger_op = match_max_prefix_op(trimmed, all_ops) or trimmed
 
     local _, op_class = find_op_class(trigger_op, op_classes)
     if not op_class then op_class = op_classes[#op_classes] end

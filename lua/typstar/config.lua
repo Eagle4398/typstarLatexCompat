@@ -32,7 +32,7 @@ local default_config = {
         -- Each class pairs its operators with `attach_to_last` (false = first match, true = last match).
         op_classes = {
             {
-                ops = { '<==>', '==>', '<==', 'arrow.l.r.double', 'arrow.r.double', 'arrow.l.double' },
+                ops = { '<==>', '==>', '<==', 'arrow.l.r', 'arrow.r', 'arrow.l' },
                 attach_to_last = false,
             },
             { ops = { 'and', 'or', 'xor' }, attach_to_last = false },

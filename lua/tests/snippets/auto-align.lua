@@ -178,6 +178,11 @@ helper:add_cases('auto_align_three_classes', {
         '$ A <==> B and C = D = E\\C $',
         '$ A <==> B and C = D = & E \\\n = &  $'
     ),
+    ['or_does_not_match_inside_norm_or_order'] = ali_wrapper(
+        '$ Norm x = order y\\C $',
+        '$ & Norm x = order y \\\n or  &  $',
+        'or'
+    ),
 })
 
 return helper.test_set
