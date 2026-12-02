@@ -27,6 +27,14 @@ local default_config = {
         templatePath = {},
         maxWatchedFiles = 10,
     },
+    auto_align = {
+        -- Operator precedence classes from highest to lowest.
+        -- Higher classes align to the first match; the lowest class aligns to the last match.
+        op_classes = {
+            { '<==>', '==>', '<==', 'and', 'or' },
+            { '>=', '<=', '=' },
+        },
+    },
     snippets = {
         enable = true,
         add_undo_breakpoints = true,

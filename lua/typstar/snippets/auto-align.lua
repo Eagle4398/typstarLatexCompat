@@ -1,16 +1,52 @@
+local config = require('typstar.config')
 local helper = require('typstar.autosnippets')
 local ls = require('luasnip')
 local tp = require('typstar.autosnippets')
 local in_math = tp.in_math
 local i = ls.insert_node
-local ops1 = { '<==>', '==>', '<==', 'and', 'or' }
-local ops2 = { '>=', '<=', '=' }
-local ops = { '&' }
-for _, op in ipairs(ops1) do
-    table.insert(ops, op)
+
+local DEFAULT_OP_CLASSES = {
+    { '<==>', '==>', '<==', 'and', 'or' },
+    { '>=', '<=', '=' },
+}
+
+---@return string[][]
+local function get_op_classes()
+    local aa = config.config and config.config.auto_align
+    if aa and aa.op_classes and #aa.op_classes > 0 then return aa.op_classes end
+    return DEFAULT_OP_CLASSES
 end
-for _, op in ipairs(ops2) do
-    table.insert(ops, op)
+
+---@param op_classes string[][]
+---@return string[]
+local function flatten_op_classes(op_classes)
+    local all = {}
+    for _, cls in ipairs(op_classes) do
+        for _, op in ipairs(cls) do
+            table.insert(all, op)
+        end
+    end
+    return all
+end
+
+---@param val string?
+---@param list string[]
+---@return boolean
+local function is_in_list(val, list)
+    for _, v in ipairs(list) do
+        if v == val then return true end
+    end
+    return false
+end
+
+---@param op string?
+---@param op_classes string[][]
+---@return integer?, string[]?
+local function find_op_class(op, op_classes)
+    for idx, cls in ipairs(op_classes) do
+        if is_in_list(op, cls) then return idx, cls end
+    end
+    return nil, nil
 end
 
 local OPAQUE_NODE_TYPES = {
@@ -338,10 +374,13 @@ end
 ---@return AttachSlot[]
 local function find_ampersands(ctx) return get_op_locations(ctx, { '&' }) end
 
+---@class AttachOpts
+---@field defer? boolean
+
 --- Edit the buffer to insert '&' at the given AttachSlot.
 ---@param bufnr integer
 ---@param slot AttachSlot
----@param opts? { defer?: boolean }
+---@param opts? AttachOpts
 ---@return boolean
 local function attach_ampersand(bufnr, slot, opts)
     local line = vim.api.nvim_buf_get_lines(bufnr, slot.row, slot.row + 1, false)[1]
@@ -368,7 +407,7 @@ end
 ---@param bufnr integer
 ---@param slots AttachSlot[]
 ---@param index integer
----@param opts? { defer?: boolean }
+---@param opts? AttachOpts
 ---@return boolean
 local function attach_ampersand_at(bufnr, slots, index, opts)
     local slot = slots[index]
@@ -407,7 +446,59 @@ local function remove_ampersand(bufnr, amp)
     return true
 end
 
-return {
+--- Choose which attach slot index to align to given the triggering operator text
+--- and ordered operator precedence classes (highest precedence first).
+--- Higher classes align to the first matching operator; the lowest class aligns to
+--- the last matching operator. Falls back to the prepend slot if none match.
+---@param slots AttachSlot[]
+---@param trigger_text string
+---@param op_classes string[][]
+---@return integer?
+local function choose_attach_slot_index(slots, trigger_text, op_classes)
+    if #slots == 0 or #op_classes == 0 then return nil end
+
+    local all_ops = flatten_op_classes(op_classes)
+    local op_match = max_match_from_ops(trigger_text, all_ops)
+    local trigger_op = (op_match and op_match[1]) and op_match[1][1] or trigger_text
+
+    local class_idx, class_ops = find_op_class(trigger_op, op_classes)
+    if not class_idx or not class_ops then
+        class_idx = #op_classes
+        class_ops = op_classes[#op_classes]
+    end
+
+    if class_idx < #op_classes then
+        for idx, slot in ipairs(slots) do
+            if slot.kind == 'after_op' and is_in_list(slot.op, class_ops) then return idx end
+        end
+    else
+        for idx = #slots, 1, -1 do
+            local slot = slots[idx]
+            if slot.kind == 'after_op' and is_in_list(slot.op, class_ops) then return idx end
+        end
+    end
+
+    if slots[1] and slots[1].kind == 'prepend' then return 1 end
+    return nil
+end
+
+--- Align the previous segment relative to the cursor based on `trigger_text`.
+---@param trigger_text string
+---@param opts? AttachOpts
+---@return boolean
+local function align_previous_segment(trigger_text, opts)
+    local ctx = get_segment_context({ segment_offset = -1 })
+    if not ctx or #find_ampersands(ctx) > 0 then return false end
+
+    local op_classes = get_op_classes()
+    local slots = get_attach_slots(ctx, flatten_op_classes(op_classes))
+    local slot_idx = choose_attach_slot_index(slots, trigger_text, op_classes)
+    if not slot_idx then return false end
+
+    return attach_ampersand_at(ctx.bufnr, slots, slot_idx, opts)
+end
+
+local M = {
     helper.snip('(\\S)\\s+ali', '<> \\\n <> & <>', { helper.cap(1), i(1, '='), tp.visual(2) }, in_math, nil, {
         wordTrig = false,
         callbacks = {
@@ -415,54 +506,24 @@ return {
                 post = function(snippet)
                     local root = snippet.parent
                     local first_node = root.insert_nodes and root.insert_nodes[1]
-                    local ctx = get_segment_context({ segment_offset = -1 })
-                    if not ctx then return end
-
-                    -- If an ampersand already exists in this segment, we don't need to add another.
-                    if #find_ampersands(ctx) > 0 then return end
-
-                    local slots = get_attach_slots(ctx, ops)
-
-                    -- Determine alignment target based on the snippet's first input value.
-                    local first_val = first_node:get_text()[1]
-                    local op_match = max_match_from_ops(first_val, ops)
-                    if op_match and op_match[1] then first_val = op_match[1][1] end
-                    ---@type AttachSlot?
-                    local target = nil
-
-                    local function is_in(val, list)
-                        for _, v in ipairs(list) do
-                            if v == val then return true end
-                        end
-                        return false
-                    end
-
-                    -- Alignment Strategy:
-                    if is_in(first_val, ops1) then
-                        -- For CHAINS (ops1), we align to the FIRST operator of that type.
-                        for _, slot in ipairs(slots) do
-                            if slot.kind == 'after_op' and is_in(slot.op, ops1) then
-                                target = slot
-                                break
-                            end
-                        end
-                    else
-                        -- For INEQUALITIES (ops2) or defaults, we align to the LAST operator.
-                        for idx = #slots, 1, -1 do
-                            local slot = slots[idx]
-                            if slot.kind == 'after_op' and is_in(slot.op, ops2) then
-                                target = slot
-                                break
-                            end
-                        end
-                    end
-
-                    if not target and slots[1] and slots[1].kind == 'prepend' then target = slots[1] end
-                    if not target then return end
-
-                    attach_ampersand(ctx.bufnr, target, { defer = true })
+                    local trigger_text = first_node and first_node:get_text()[1] or ''
+                    align_previous_segment(trigger_text, { defer = true })
                 end,
             },
         },
     }),
 }
+
+M.get_op_classes = get_op_classes
+M.get_segment_context = get_segment_context
+M.get_op_locations = get_op_locations
+M.get_prepend_location = get_prepend_location
+M.get_attach_slots = get_attach_slots
+M.find_ampersands = find_ampersands
+M.choose_attach_slot_index = choose_attach_slot_index
+M.attach_ampersand = attach_ampersand
+M.attach_ampersand_at = attach_ampersand_at
+M.remove_ampersand = remove_ampersand
+M.align_previous_segment = align_previous_segment
+
+return M
