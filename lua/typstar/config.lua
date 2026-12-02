@@ -31,7 +31,8 @@ local default_config = {
         -- Operator precedence classes from highest to lowest.
         -- Higher classes align to the first match; the lowest class aligns to the last match.
         op_classes = {
-            { '<==>', '==>', '<==', 'and', 'or' },
+            { '<==>', '==>', '<==', 'arrow.l.r.double', 'arrow.r.double', 'arrow.l.double' },
+            { 'and', 'or', 'xor' },
             { '>=', '<=', '=' },
         },
     },

@@ -130,6 +130,39 @@ helper:add_cases('auto_align_move_ampersand', {
         { 'TypstarAlignMoveRight' },
         '$ A = B C = & D $'
     ),
+    ['move_across_three_op_classes'] = move_wrapper(
+        '$ A = B and C arrow.r.double & D = E\\C $',
+        { 'TypstarAlignMoveLeft', 'TypstarAlignMoveLeft' },
+        '$ A = & B and C arrow.r.double D = E $'
+    ),
+})
+
+helper:add_cases('auto_align_three_classes', {
+    ['implies_ignores_and_falls_back_to_prepend'] = ali_wrapper(
+        '$ A = B and C = D\\C $',
+        '$ & A = B and C = D \\\n ==> &  $',
+        '==>'
+    ),
+    ['implies_matches_implies_over_and'] = ali_wrapper(
+        '$ A = B and C <==> D = E\\C $',
+        '$ A = B and C <==> & D = E \\\n ==> &  $',
+        '==>'
+    ),
+    ['implies_matches_arrow_r_double'] = ali_wrapper(
+        '$ A = B and C arrow.r.double D = E\\C $',
+        '$ A = B and C arrow.r.double & D = E \\\n ==> &  $',
+        '==>'
+    ),
+    ['or_matches_and_over_eq_and_implies'] = ali_wrapper(
+        '$ A <==> B = C and D = E\\C $',
+        '$ A <==> B = C and & D = E \\\n or  &  $',
+        'or'
+    ),
+    ['or_matches_xor'] = ali_wrapper('$ A = B xor C = D\\C $', '$ A = B xor & C = D \\\n or  &  $', 'or'),
+    ['eq_matches_last_eq_in_three_class_line'] = ali_wrapper(
+        '$ A <==> B and C = D = E\\C $',
+        '$ A <==> B and C = D = & E \\\n = &  $'
+    ),
 })
 
 return helper.test_set

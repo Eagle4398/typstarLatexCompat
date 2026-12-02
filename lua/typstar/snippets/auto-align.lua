@@ -6,7 +6,8 @@ local in_math = tp.in_math
 local i = ls.insert_node
 
 local DEFAULT_OP_CLASSES = {
-    { '<==>', '==>', '<==', 'and', 'or' },
+    { '<==>', '==>', '<==', 'arrow.l.r.double', 'arrow.r.double', 'arrow.l.double' },
+    { 'and', 'or', 'xor' },
     { '>=', '<=', '=' },
 }
 
@@ -53,6 +54,11 @@ local OPAQUE_NODE_TYPES = {
     group = true,
     call = true,
     apply = true,
+}
+
+-- Composite nodes that represent a single dotted symbol (e.g. `arrow.r.double`).
+local ATOMIC_NODE_TYPES = {
+    field = true,
 }
 
 local function pos_le(r1, c1, r2, c2) return r1 < r2 or (r1 == r2 and c1 <= c2) end
@@ -114,7 +120,7 @@ local function walk_shallow(node, visitor, opts)
             if not (start_pos and pos_le(er, ec, start_pos[1], start_pos[2])) then
                 if not OPAQUE_NODE_TYPES[child:type()] then
                     if visitor(child, sr, sc, er, ec) then return true end
-                    if child:child_count() > 0 then
+                    if not ATOMIC_NODE_TYPES[child:type()] and child:child_count() > 0 then
                         if walk_shallow(child, visitor, opts) then return true end
                     end
                 end
@@ -218,7 +224,7 @@ local function get_segment_context(opts)
     ---@type SegmentNode[]
     local nodes = {}
     walk_shallow(root, function(child, sr, sc, er, ec)
-        if child:child_count() == 0 then
+        if child:child_count() == 0 or ATOMIC_NODE_TYPES[child:type()] then
             table.insert(nodes, {
                 node = child,
                 text = vim.treesitter.get_node_text(child, bufnr),
