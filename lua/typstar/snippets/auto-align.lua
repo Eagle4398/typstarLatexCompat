@@ -17,6 +17,7 @@ local DEFAULT_OP_CLASSES = {
     },
     { ops = { 'and', 'or', 'xor' }, attach_to_last = false },
     { ops = { '>=', '<=', '=' }, attach_to_last = true },
+    { ops = { '+', '-', 'plus', 'minus', 'dot' }, attach_to_last = false },
 }
 
 ---@return OpClass[]
@@ -471,7 +472,7 @@ end
 --- Choose which attach slot index to align to given the triggering operator text
 --- and ordered operator precedence classes (highest precedence first).
 --- Scans forward or backward depending on the matched class's `attach_to_last` flag,
---- falling back to the prepend slot if no operator in that class is present.
+--- falling back to the prepend slot if no operator class or operator matches.
 ---@param slots AttachSlot[]
 ---@param trigger_text string
 ---@param op_classes OpClass[]
@@ -484,15 +485,15 @@ local function choose_attach_slot_index(slots, trigger_text, op_classes)
     local trigger_op = match_max_prefix_op(trimmed, all_ops) or trimmed
 
     local _, op_class = find_op_class(trigger_op, op_classes)
-    if not op_class then op_class = op_classes[#op_classes] end
-
-    local from, to, step = 1, #slots, 1
-    if op_class.attach_to_last then
-        from, to, step = #slots, 1, -1
-    end
-    for idx = from, to, step do
-        local slot = slots[idx]
-        if slot.kind == 'after_op' and is_in_list(slot.op, op_class.ops) then return idx end
+    if op_class then
+        local from, to, step = 1, #slots, 1
+        if op_class.attach_to_last then
+            from, to, step = #slots, 1, -1
+        end
+        for idx = from, to, step do
+            local slot = slots[idx]
+            if slot.kind == 'after_op' and is_in_list(slot.op, op_class.ops) then return idx end
+        end
     end
 
     if slots[1] and slots[1].kind == 'prepend' then return 1 end

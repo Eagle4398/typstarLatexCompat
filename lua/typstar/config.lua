@@ -37,6 +37,7 @@ local default_config = {
             },
             { ops = { 'and', 'or', 'xor' }, attach_to_last = false },
             { ops = { '>=', '<=', '=' }, attach_to_last = true },
+            { ops = { '+', '-', 'plus', 'minus', 'dot' }, attach_to_last = false },
         },
     },
     snippets = {

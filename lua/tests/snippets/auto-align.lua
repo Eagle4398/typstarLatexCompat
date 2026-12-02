@@ -54,7 +54,7 @@ helper:add_cases('auto_align_callback', {
     ),
     ['subscript-align-2'] = ali_wrapper(
         '$\\\n a = b + sum_( k = 0\\C)\\\n$',
-        '$\\\n a = b + sum_( k = & 0 \\\n    & )\\\n$',
+        '$\\\n a = b + sum_( & k = 0 \\\n    & )\\\n$',
         ' '
     ),
     ['and-test'] = ali_wrapper('$ x = a\\C $', '$ & x = a \\\n and  &  $', 'and'),
@@ -182,6 +182,22 @@ helper:add_cases('auto_align_three_classes', {
         '$ Norm x = order y\\C $',
         '$ & Norm x = order y \\\n or  &  $',
         'or'
+    ),
+    ['plus_matches_first_plus_or_minus'] = ali_wrapper('$ x = a + b - c\\C $', '$ x = a + & b - c \\\n + &  $', '+'),
+    ['plus_matches_plus_minus_dotted_variant'] = ali_wrapper(
+        '$ x = a plus.minus b + c\\C $',
+        '$ x = a plus.minus & b + c \\\n + &  $',
+        '+'
+    ),
+    ['dot_matches_dot_c_but_ignores_union_dot'] = ali_wrapper(
+        '$ A union.dot B dot.c C\\C $',
+        '$ A union.dot B dot.c & C \\\n + &  $',
+        '+'
+    ),
+    ['move_across_plus_minus_and_eq'] = move_wrapper(
+        '$ x = a plus.minus & b + c\\C $',
+        { 'TypstarAlignMoveLeft' },
+        '$ x = & a plus.minus b + c $'
     ),
 })
 
