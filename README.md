@@ -128,6 +128,27 @@ require('typstar').setup({ -- depending on your neovim plugin system
             "<Cmd>TypstarSmartJumpBack<CR>",
             mode = { "s", "i" },
         },
+        -- Optional manual alignment ampersand movement:
+        -- {
+        --     "<M-h>",
+        --     "<Cmd>TypstarAlignMoveLeft<CR>",
+        --     mode = { "n", "i" },
+        -- },
+        -- {
+        --     "<M-l>",
+        --     "<Cmd>TypstarAlignMoveRight<CR>",
+        --     mode = { "n", "i" },
+        -- },
+        -- {
+        --     "<M-H>",
+        --     "<Cmd>TypstarAlignMovePrevLeft<CR>",
+        --     mode = { "n", "i" },
+        -- },
+        -- {
+        --     "<M-L>",
+        --     "<Cmd>TypstarAlignMovePrevRight<CR>",
+        --     mode = { "n", "i" },
+        -- },
     },
     config = function()
         local typstar = require("typstar")
