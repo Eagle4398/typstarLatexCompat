@@ -3,14 +3,14 @@ local helper = require('tests.helper'):setup()
 -- ============================================================
 -- auto-align.lua snippet tests
 -- Trigger: (\S)\s+ali (wordTrig=false, math mode only)
--- Expansion: {cap} \\\n {insert="="} & {visual}
+-- Expansion: {cap} \\\n{insert="="} & {visual}
 -- Post-expand callback: finds alignment target via treesitter,
 --    inserts & at correct position in multi-line math.
 -- ============================================================
 
 helper:add_cases('auto_align_basic', {
-    ['expand_eq'] = function() helper:test_snip_math('= ali', '= \\\n = & ') end,
-    ['expand_one_space'] = function() helper:test_snip_math('< ali', '< \\\n = & ') end,
+    ['expand_eq'] = function() helper:test_snip_math('= ali', '= \\\n= & ') end,
+    ['expand_one_space'] = function() helper:test_snip_math('< ali', '< \\\n= & ') end,
 })
 
 -- markup noexpand
@@ -46,32 +46,32 @@ local function ali_wrapper(string1, string2, changeop)
 end
 
 helper:add_cases('auto_align_callback', {
-    ['inline-align-naive'] = ali_wrapper('$ x = a\\C $', '$ x = & a \\\n = &  $'),
-    ['multiline-align-naive'] = ali_wrapper('$\\\n x = a\\C \\\n$', '$\\\n x = & a \\\n  = &  \\\n$'),
+    ['inline-align-naive'] = ali_wrapper('$ x = a\\C $', '$ x = & a \\\n= &  $'),
+    ['multiline-align-naive'] = ali_wrapper('$\\\n x = a\\C \\\n$', '$\\\n x = & a \\\n = &  \\\n$'),
     ['subscript-align'] = ali_wrapper(
         '$\\\n a = b + sum_( k = 0\\C)\\\n$',
-        '$\\\n a = b + sum_( k = & 0 \\\n  = & )\\\n$'
+        '$\\\n a = b + sum_( k = & 0 \\\n = & )\\\n$'
     ),
     ['subscript-align-2'] = ali_wrapper(
         '$\\\n a = b + sum_( k = 0\\C)\\\n$',
-        '$\\\n a = b + sum_( & k = 0 \\\n    & )\\\n$',
+        '$\\\n a = b + sum_( & k = 0 \\\n   & )\\\n$',
         ' '
     ),
-    ['and-test'] = ali_wrapper('$ x = a\\C $', '$ & x = a \\\n and  &  $', 'and'),
-    ['or-test'] = ali_wrapper('$ x = a\\C $', '$ & x = a \\\n or  &  $', 'or'),
-    ['iff-test'] = ali_wrapper('$ x = a\\C $', '$ & x = a \\\n <==> &  $', '<==>'),
-    ['==>-test'] = ali_wrapper('$ x = a\\C $', '$ & x = a \\\n ==> &  $', '==>'),
+    ['and-test'] = ali_wrapper('$ x = a\\C $', '$ & x = a \\\nand  &  $', 'and'),
+    ['or-test'] = ali_wrapper('$ x = a\\C $', '$ & x = a \\\nor  &  $', 'or'),
+    ['iff-test'] = ali_wrapper('$ x = a\\C $', '$ & x = a \\\n<==> &  $', '<==>'),
+    ['==>-test'] = ali_wrapper('$ x = a\\C $', '$ & x = a \\\n==> &  $', '==>'),
 
     ['multiple-operators'] = ali_wrapper(
         '$ A <==> B <==> C <==> D\\C $',
-        '$ A <==> & B <==> C <==> D \\\n ==> &  $',
+        '$ A <==> & B <==> C <==> D \\\n==> &  $',
         '==>'
     ),
-    ['multiple-operators2'] = ali_wrapper('$ A = B <==> C = D\\C $', '$ A = B <==> & C = D \\\n ==> &  $', '==>'),
-    ['multiple-operators3'] = ali_wrapper('$ A = B <==> C = D\\C $', '$ A = B <==> C = & D \\\n = &  $'),
+    ['multiple-operators2'] = ali_wrapper('$ A = B <==> C = D\\C $', '$ A = B <==> & C = D \\\n==> &  $', '==>'),
+    ['multiple-operators3'] = ali_wrapper('$ A = B <==> C = D\\C $', '$ A = B <==> C = & D \\\n= &  $'),
 
-    ['ignore_eq_in_fun'] = ali_wrapper('$ norm(a = b)\\C $', '$ & norm(a = b) \\\n = &  $'),
-    ['ignore_eq_in_grp'] = ali_wrapper('$ a_(a = b)\\C $', '$ & a_(a = b) \\\n = &  $'),
+    ['ignore_eq_in_fun'] = ali_wrapper('$ norm(a = b)\\C $', '$ & norm(a = b) \\\n= &  $'),
+    ['ignore_eq_in_grp'] = ali_wrapper('$ a_(a = b)\\C $', '$ & a_(a = b) \\\n= &  $'),
 })
 
 local function move_wrapper(initial, commands, expected)
@@ -155,43 +155,43 @@ helper:add_cases('auto_align_move_ampersand', {
 helper:add_cases('auto_align_three_classes', {
     ['implies_ignores_and_falls_back_to_prepend'] = ali_wrapper(
         '$ A = B and C = D\\C $',
-        '$ & A = B and C = D \\\n ==> &  $',
+        '$ & A = B and C = D \\\n==> &  $',
         '==>'
     ),
     ['implies_matches_implies_over_and'] = ali_wrapper(
         '$ A = B and C <==> D = E\\C $',
-        '$ A = B and C <==> & D = E \\\n ==> &  $',
+        '$ A = B and C <==> & D = E \\\n==> &  $',
         '==>'
     ),
     ['implies_matches_arrow_r_double'] = ali_wrapper(
         '$ A = B and C arrow.r.double D = E\\C $',
-        '$ A = B and C arrow.r.double & D = E \\\n ==> &  $',
+        '$ A = B and C arrow.r.double & D = E \\\n==> &  $',
         '==>'
     ),
     ['or_matches_and_over_eq_and_implies'] = ali_wrapper(
         '$ A <==> B = C and D = E\\C $',
-        '$ A <==> B = C and & D = E \\\n or  &  $',
+        '$ A <==> B = C and & D = E \\\nor  &  $',
         'or'
     ),
-    ['or_matches_xor'] = ali_wrapper('$ A = B xor C = D\\C $', '$ A = B xor & C = D \\\n or  &  $', 'or'),
+    ['or_matches_xor'] = ali_wrapper('$ A = B xor C = D\\C $', '$ A = B xor & C = D \\\nor  &  $', 'or'),
     ['eq_matches_last_eq_in_three_class_line'] = ali_wrapper(
         '$ A <==> B and C = D = E\\C $',
-        '$ A <==> B and C = D = & E \\\n = &  $'
+        '$ A <==> B and C = D = & E \\\n= &  $'
     ),
     ['or_does_not_match_inside_norm_or_order'] = ali_wrapper(
         '$ Norm x = order y\\C $',
-        '$ & Norm x = order y \\\n or  &  $',
+        '$ & Norm x = order y \\\nor  &  $',
         'or'
     ),
-    ['plus_matches_first_plus_or_minus'] = ali_wrapper('$ x = a + b - c\\C $', '$ x = a + & b - c \\\n + &  $', '+'),
+    ['plus_matches_first_plus_or_minus'] = ali_wrapper('$ x = a + b - c\\C $', '$ x = a + & b - c \\\n+ &  $', '+'),
     ['plus_matches_plus_minus_dotted_variant'] = ali_wrapper(
         '$ x = a plus.minus b + c\\C $',
-        '$ x = a plus.minus & b + c \\\n + &  $',
+        '$ x = a plus.minus & b + c \\\n+ &  $',
         '+'
     ),
     ['dot_matches_dot_c_but_ignores_union_dot'] = ali_wrapper(
         '$ A union.dot B dot.c C\\C $',
-        '$ A union.dot B dot.c & C \\\n + &  $',
+        '$ A union.dot B dot.c & C \\\n+ &  $',
         '+'
     ),
     ['move_across_plus_minus_and_eq'] = move_wrapper(
