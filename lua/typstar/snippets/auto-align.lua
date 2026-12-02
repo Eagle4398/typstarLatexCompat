@@ -1,7 +1,7 @@
 local helper = require('typstar.autosnippets')
 local ls = require('luasnip')
 local tp = require('typstar.autosnippets')
-local math = tp.in_math
+local in_math = tp.in_math
 local i = ls.insert_node
 local ops1 = { '<==>', '==>', '<==', 'and', 'or' }
 local ops2 = { '>=', '<=', '=' }
@@ -13,12 +13,22 @@ for _, op in ipairs(ops2) do
     table.insert(ops, op)
 end
 
+local OPAQUE_NODE_TYPES = {
+    group = true,
+    call = true,
+    apply = true,
+}
+
+local function pos_le(r1, c1, r2, c2) return r1 < r2 or (r1 == r2 and c1 <= c2) end
+local function pos_gt(r1, c1, r2, c2) return r1 > r2 or (r1 == r2 and c1 > c2) end
+local function pos_ge(r1, c1, r2, c2) return r1 > r2 or (r1 == r2 and c1 >= c2) end
+
 -- returns the node that should be aligned relative to from the current cursor
-local function get_root_node()
-    local bufnr = vim.api.nvim_get_current_buf()
-    local cursor_row, cursor_col = unpack(vim.api.nvim_win_get_cursor(0))
-    cursor_row = cursor_row - 1
-    local node = vim.treesitter.get_node({ bufnr = bufnr, pos = { cursor_row, cursor_col } })
+---@param bufnr integer
+---@param cursor integer[] 0-indexed { row, col }
+---@return TSNode?
+local function get_root_node(bufnr, cursor)
+    local node = vim.treesitter.get_node({ bufnr = bufnr, pos = cursor })
 
     -- going up recursively
     while node do
@@ -45,6 +55,154 @@ local function get_root_node()
         node = node:parent()
     end
     return nil
+end
+
+--- Walk children of `node` in-order without recursing into opaque subgroups
+--- (group, call, apply). Optionally prunes subtrees outside [start_pos, end_pos).
+--- Stops early if `visitor` returns true.
+---@param node TSNode
+---@param visitor fun(child: TSNode, sr: integer, sc: integer, er: integer, ec: integer): boolean?
+---@param opts? { start_pos?: integer[], end_pos?: integer[] }
+---@return boolean stopped
+local function walk_shallow(node, visitor, opts)
+    opts = opts or {}
+    local start_pos = opts.start_pos
+    local end_pos = opts.end_pos
+
+    local count = node:child_count()
+    for idx = 0, count - 1 do
+        local child = node:child(idx)
+        if child then
+            local sr, sc, er, ec = child:range()
+            if end_pos and pos_ge(sr, sc, end_pos[1], end_pos[2]) then return true end
+            if not (start_pos and pos_le(er, ec, start_pos[1], start_pos[2])) then
+                if not OPAQUE_NODE_TYPES[child:type()] then
+                    if visitor(child, sr, sc, er, ec) then return true end
+                    if child:child_count() > 0 then
+                        if walk_shallow(child, visitor, opts) then return true end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+--- Find the enclosing linebreak/container boundaries for a segment relative to cursor.
+--- segment_offset = 0 returns the current segment; -1 returns the previous segment.
+---@param root TSNode
+---@param cursor integer[] 0-indexed { row, col }
+---@param segment_offset integer
+---@return TSNode?, TSNode?
+local function get_segment_boundaries(root, cursor, segment_offset)
+    ---@type TSNode?, TSNode?, TSNode?
+    local prev2, prev1, next1 = nil, nil, nil
+
+    walk_shallow(root, function(child, sr, sc)
+        if pos_gt(sr, sc, cursor[1], cursor[2]) then
+            if segment_offset < 0 then return true end
+            if child:type() == 'linebreak' then
+                next1 = child
+                return true
+            end
+            return false
+        end
+
+        if child:type() == 'linebreak' then
+            prev2 = prev1
+            prev1 = child
+        end
+        return false
+    end)
+
+    if segment_offset < 0 then
+        if not prev1 then return nil, nil end
+        return prev2 or root, prev1
+    end
+    return prev1 or root, next1 or root
+end
+
+---@param container TSNode
+---@param start_boundary TSNode
+---@param end_boundary TSNode
+---@return integer[], integer[]
+local function segment_bounds_to_positions(container, start_boundary, end_boundary)
+    local a_sr, a_sc, a_er, a_ec = start_boundary:range()
+    local start_pos = (start_boundary == container) and { a_sr, a_sc + 1 } or { a_er, a_ec }
+
+    local b_sr, b_sc, b_er, b_ec = end_boundary:range()
+    local end_pos = (end_boundary == container) and { b_er, math.max(0, b_ec - 1) } or { b_sr, b_sc }
+
+    return start_pos, end_pos
+end
+
+---@class SegmentNode
+---@field node TSNode
+---@field text string
+---@field sr integer
+---@field sc integer
+---@field er integer
+---@field ec integer
+
+---@class SegmentContext
+---@field bufnr integer
+---@field container TSNode
+---@field start_boundary TSNode
+---@field end_boundary TSNode
+---@field start_pos integer[]
+---@field end_pos integer[]
+---@field nodes SegmentNode[]
+
+--- Return the shallow TS leaf nodes and buffer bounds for the current (offset=0)
+--- or previous (offset=-1) math segment relative to the cursor.
+---@param opts? { bufnr?: integer, cursor?: integer[], segment_offset?: integer }
+---@return SegmentContext?
+local function get_segment_context(opts)
+    opts = opts or {}
+    local bufnr = opts.bufnr or vim.api.nvim_get_current_buf()
+    local parser = vim.treesitter.get_parser(bufnr)
+    if not parser then return nil end
+    parser:parse()
+
+    local cursor = opts.cursor
+    if not cursor then
+        local cursor_row, cursor_col = unpack(vim.api.nvim_win_get_cursor(0))
+        cursor = { cursor_row - 1, cursor_col }
+    end
+
+    local root = get_root_node(bufnr, cursor)
+    if not root then return nil end
+
+    local segment_offset = opts.segment_offset or 0
+    local start_boundary, end_boundary = get_segment_boundaries(root, cursor, segment_offset)
+    if not start_boundary or not end_boundary then return nil end
+
+    local start_pos, end_pos = segment_bounds_to_positions(root, start_boundary, end_boundary)
+
+    ---@type SegmentNode[]
+    local nodes = {}
+    walk_shallow(root, function(child, sr, sc, er, ec)
+        if child:child_count() == 0 then
+            table.insert(nodes, {
+                node = child,
+                text = vim.treesitter.get_node_text(child, bufnr),
+                sr = sr,
+                sc = sc,
+                er = er,
+                ec = ec,
+            })
+        end
+    end, { start_pos = start_pos, end_pos = end_pos })
+
+    return {
+        bufnr = bufnr,
+        container = root,
+        start_boundary = start_boundary,
+        end_boundary = end_boundary,
+        start_pos = start_pos,
+        end_pos = end_pos,
+        nodes = nodes,
+    }
 end
 
 -- requires a complete list of operators
@@ -91,112 +249,35 @@ local function max_match_from_ops(txt, ops, sorted_ops)
 end
 
 ---@return { results: table, start_boundary: TSNode?, end_boundary: TSNode?, container: TSNode? }
-local function collect_ops_between_last_breaks(ops)
-    -- SETUP VARS
-    local bufnr = vim.api.nvim_get_current_buf()
-    local parser = vim.treesitter.get_parser(bufnr)
-    if not parser then return { results = {}, start_boundary = nil, end_boundary = nil, container = nil } end
-    parser:parse()
-    local cursor_row, cursor_col = unpack(vim.api.nvim_win_get_cursor(0))
-    cursor_row = cursor_row - 1
-    local math_node = get_root_node()
-    if not math_node then return { results = {}, start_boundary = nil, end_boundary = nil, container = nil } end
-
-    -- FIND LINE DELIMITERS ABSOLUTE POSITIONS
-    -- using in-order tree traversal
-    ---@type TSNode?
-    local last1, last2 = nil, nil
-    local function walk(n)
-        -- get a list of children
-        local children = {}
-        local count = n:child_count()
-        for i = 0, count - 1 do
-            table.insert(children, n:child(i))
-        end
-
-        -- open a walk branch for each of the children
-        for _, child in ipairs(children) do
-            local sr, sc, er, ec = child:range()
-            local ctype = child:type()
-
-            -- purge branch when the object passed the cursor
-            if sr > cursor_row or (sr == cursor_row and sc > cursor_col) then return true end
-
-            if ctype == 'linebreak' then
-                last2 = last1
-                last1 = child
-            end
-
-            -- IMPORTANT STEP: Never recurse into subgroups!
-            if ctype ~= 'group' and ctype ~= 'call' and ctype ~= 'apply' and child:child_count() > 0 then
-                local stop = walk(child)
-                if stop then return true end
-            end
-        end
-        return false
-    end
-    walk(math_node)
-
-    if not last1 then return { results = {}, start_boundary = nil, end_boundary = nil, container = math_node } end
-    if not last2 then last2 = math_node end
-
-    -- 'a' (start) and 'b' (end) are the segment boundaries we found in the walk.
-    local a_sr, a_sc = last2:range()
-    local b_sr, b_sc = (last1 --[[@as TSNode]]):range()
+local function collect_ops_between_last_breaks(target_ops)
+    local ctx = get_segment_context({ segment_offset = -1 })
+    if not ctx then return { results = {}, start_boundary = nil, end_boundary = nil, container = nil } end
 
     -- Sort operators by length descending for maximal matching
     local sorted_ops = {}
-    for _, v in ipairs(ops) do
+    for _, v in ipairs(target_ops) do
         table.insert(sorted_ops, v)
     end
     table.sort(sorted_ops, function(a, b) return #a > #b end)
 
     local results = {}
-
-    local function inspect(n)
-        -- in-order tree search searching for symbols which are in the appropriate
-        -- position.
-        local count = n:child_count()
-        for i = 0, count - 1 do
-            local child = n:child(i)
-            local sr, sc, er, ec = child:range()
-            local ctype = child:type()
-
-            -- if the currently to evaluate child is ahead of the cursor
-            -- then any following children will be by tree-sitter ordering
-            -- ahead of the cursor. Therefore kill the branch. (and thereby
-            -- stop the search)
-            if sr > b_sr or (sr == b_sr and sc >= b_sc) then return end
-            -- parents carry start and end positions and if a parent doesn't
-            -- even extend into the area, skip the recursion
-            if er < a_sr or (er == a_sr and ec <= a_sc) then goto continue end
-
-            -- if the branch element is a group, skip the recursion.
-            if ctype == 'group' or ctype == 'call' or ctype == 'apply' then goto continue end
-
-            -- only bother to check symbol / element nodes.
-            if child:child_count() == 0 then
-                local txt = vim.treesitter.get_node_text(child, bufnr)
-
-                local matches = max_match_from_ops(txt, nil, sorted_ops)
-                for _, match in ipairs(matches) do
-                    table.insert(results, { match[1], sr, sc + match[2] })
-                end
-            else
-                inspect(child)
-            end
-
-            ::continue::
+    for _, seg_node in ipairs(ctx.nodes) do
+        local matches = max_match_from_ops(seg_node.text, nil, sorted_ops)
+        for _, match in ipairs(matches) do
+            table.insert(results, { match[1], seg_node.sr, seg_node.sc + match[2] })
         end
     end
 
-    inspect(math_node)
-
-    return { results = results, start_boundary = last2, end_boundary = last1, container = math_node }
+    return {
+        results = results,
+        start_boundary = ctx.start_boundary,
+        end_boundary = ctx.end_boundary,
+        container = ctx.container,
+    }
 end
 
 return {
-    helper.snip('(\\S)\\s+ali', '<> \\\n <> & <>', { helper.cap(1), i(1, '='), tp.visual(2) }, math, nil, {
+    helper.snip('(\\S)\\s+ali', '<> \\\n <> & <>', { helper.cap(1), i(1, '='), tp.visual(2) }, in_math, nil, {
         wordTrig = false,
         callbacks = {
             [1] = {
