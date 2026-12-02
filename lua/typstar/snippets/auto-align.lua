@@ -498,6 +498,137 @@ local function align_previous_segment(trigger_text, opts)
     return attach_ampersand_at(ctx.bufnr, slots, slot_idx, opts)
 end
 
+---@param bufnr integer
+---@param r1 integer
+---@param c1 integer
+---@param r2 integer
+---@param c2 integer
+---@return boolean
+local function is_only_whitespace_between(bufnr, r1, c1, r2, c2)
+    if pos_gt(r1, c1, r2, c2) then return false end
+    local lines = vim.api.nvim_buf_get_text(bufnr, r1, c1, r2, c2, {})
+    for _, line in ipairs(lines) do
+        if not line:match('^%s*$') then return false end
+    end
+    return true
+end
+
+---@param amps AttachSlot[]
+---@param cursor integer[] 0-indexed { row, col }
+---@return AttachSlot?
+local function find_nearest_ampersand(amps, cursor)
+    if #amps == 0 then return nil end
+    if #amps == 1 then return amps[1] end
+
+    local best = amps[1]
+    local best_dist = math.huge
+    for _, amp in ipairs(amps) do
+        local dist = math.abs(amp.row - cursor[1]) * 10000 + math.abs(amp.col - cursor[2])
+        if dist < best_dist then
+            best_dist = dist
+            best = amp
+        end
+    end
+    return best
+end
+
+--- Determine the target slot index when moving `amp` left (dir < 0) or right (dir > 0)
+--- across all attach slots in the segment, ignoring operator precedence classes.
+---@param bufnr integer
+---@param amp AttachSlot
+---@param slots AttachSlot[]
+---@param dir integer -1 for left, 1 for right
+---@return integer?
+local function resolve_move_target_index(bufnr, amp, slots, dir)
+    if #slots == 0 or dir == 0 then return nil end
+    local step = dir < 0 and -1 or 1
+
+    for idx, slot in ipairs(slots) do
+        local at_slot
+        if slot.kind == 'prepend' then
+            at_slot = (amp.row == slot.row and amp.col == slot.col)
+        else
+            at_slot = pos_le(slot.row, slot.end_col, amp.row, amp.col)
+                and is_only_whitespace_between(bufnr, slot.row, slot.end_col, amp.row, amp.col)
+        end
+
+        if at_slot then
+            local target_idx = idx + step
+            if target_idx < 1 or target_idx > #slots then return nil end
+            return target_idx
+        end
+    end
+
+    -- Ampersand is between slots (e.g. manually placed): snap to adjacent slot in `step` direction.
+    local left_idx = nil
+    for idx, slot in ipairs(slots) do
+        if pos_le(slot.row, slot.end_col, amp.row, amp.col) then
+            left_idx = idx
+        else
+            break
+        end
+    end
+
+    if step < 0 then return left_idx end
+    local right_idx = (left_idx or 0) + 1
+    if right_idx <= #slots then return right_idx end
+    return nil
+end
+
+---@class MoveAmpersandOpts
+---@field bufnr? integer
+---@field cursor? integer[]
+---@field segment_offset? integer
+
+--- Move the ampersand in the current (or offset) segment one attach slot left (dir < 0)
+--- or right (dir > 0), ignoring operator precedence classes.
+---@param dir integer
+---@param opts? MoveAmpersandOpts
+---@return boolean
+local function move_ampersand(dir, opts)
+    opts = opts or {}
+    local ctx = get_segment_context({
+        bufnr = opts.bufnr,
+        cursor = opts.cursor,
+        segment_offset = opts.segment_offset or 0,
+    })
+    if not ctx then return false end
+
+    local amps = find_ampersands(ctx)
+    if #amps == 0 then return false end
+
+    local cursor = opts.cursor
+    if not cursor then
+        local r, c = unpack(vim.api.nvim_win_get_cursor(0))
+        cursor = { r - 1, c }
+    end
+
+    local amp = find_nearest_ampersand(amps, cursor)
+    if not amp then return false end
+
+    local all_ops = flatten_op_classes(get_op_classes())
+    local slots = get_attach_slots(ctx, all_ops)
+    local target_idx = resolve_move_target_index(ctx.bufnr, amp, slots, dir)
+    if not target_idx then return false end
+
+    remove_ampersand(ctx.bufnr, amp)
+
+    local probe_cursor = { amp.row, math.max(0, amp.col - 1) }
+    local ctx_after = get_segment_context({ bufnr = ctx.bufnr, cursor = probe_cursor, segment_offset = 0 })
+    if not ctx_after then return false end
+
+    local slots_after = get_attach_slots(ctx_after, all_ops)
+    return attach_ampersand_at(ctx_after.bufnr, slots_after, target_idx)
+end
+
+---@param opts? MoveAmpersandOpts
+---@return boolean
+local function move_ampersand_left(opts) return move_ampersand(-1, opts) end
+
+---@param opts? MoveAmpersandOpts
+---@return boolean
+local function move_ampersand_right(opts) return move_ampersand(1, opts) end
+
 local M = {
     helper.snip('(\\S)\\s+ali', '<> \\\n <> & <>', { helper.cap(1), i(1, '='), tp.visual(2) }, in_math, nil, {
         wordTrig = false,
@@ -525,5 +656,8 @@ M.attach_ampersand = attach_ampersand
 M.attach_ampersand_at = attach_ampersand_at
 M.remove_ampersand = remove_ampersand
 M.align_previous_segment = align_previous_segment
+M.move_ampersand = move_ampersand
+M.move_ampersand_left = move_ampersand_left
+M.move_ampersand_right = move_ampersand_right
 
 return M

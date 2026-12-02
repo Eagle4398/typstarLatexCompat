@@ -74,4 +74,62 @@ helper:add_cases('auto_align_callback', {
     ['ignore_eq_in_grp'] = ali_wrapper('$ a_(a = b)\\C $', '$ & a_(a = b) \\\n = &  $'),
 })
 
+local function move_wrapper(initial, commands, expected)
+    return function()
+        helper:set_buffer(initial)
+        helper.child.bo.filetype = 'typst'
+        helper.child.cmd('lua vim.treesitter.get_parser():parse()')
+        for _, cmd in ipairs(commands) do
+            helper.child.cmd(cmd)
+        end
+        local buf = table.concat(helper.child.api.nvim_buf_get_lines(0, 0, -1, true), '\n')
+        helper.eq(buf, expected)
+    end
+end
+
+helper:add_cases('auto_align_move_ampersand', {
+    ['move_left_ignores_op_classes'] = move_wrapper(
+        '$ A = B <==> & C = D\\C $',
+        { 'TypstarAlignMoveLeft' },
+        '$ A = & B <==> C = D $'
+    ),
+    ['move_left_to_prepend_and_clamp'] = move_wrapper(
+        '$ A = & B <==> C = D\\C $',
+        { 'TypstarAlignMoveLeft', 'TypstarAlignMoveLeft' },
+        '$ & A = B <==> C = D $'
+    ),
+    ['move_right_across_all_slots_and_clamp'] = move_wrapper('$ & A = B <==> C = D\\C $', {
+        'TypstarAlignMoveRight',
+        'TypstarAlignMoveRight',
+        'TypstarAlignMoveRight',
+        'TypstarAlignMoveRight',
+    }, '$ A = B <==> C = & D $'),
+    ['move_right_and_left_preserves_multiline_indent'] = move_wrapper(
+        '$\\\n  & x = a\\C \\\n  = & b\\\n$',
+        { 'TypstarAlignMoveRight' },
+        '$\\\n  x = & a \\\n  = & b\\\n$'
+    ),
+    ['move_left_back_to_indented_prepend'] = move_wrapper(
+        '$\\\n  x = & a\\C \\\n  = & b\\\n$',
+        { 'TypstarAlignMoveLeft' },
+        '$\\\n  & x = a \\\n  = & b\\\n$'
+    ),
+    ['move_within_subscript_group'] = move_wrapper(
+        '$ a = b + sum_( k = & 0\\C \\\n = & 1 ) $',
+        { 'TypstarAlignMoveLeft' },
+        '$ a = b + sum_( & k = 0 \\\n = & 1 ) $'
+    ),
+    ['move_noop_without_ampersand'] = move_wrapper('$ x = a\\C $', { 'TypstarAlignMoveRight' }, '$ x = a $'),
+    ['move_manually_placed_ampersand_left'] = move_wrapper(
+        '$ A = B & C = D\\C $',
+        { 'TypstarAlignMoveLeft' },
+        '$ A = & B C = D $'
+    ),
+    ['move_manually_placed_ampersand_right'] = move_wrapper(
+        '$ A = B & C = D\\C $',
+        { 'TypstarAlignMoveRight' },
+        '$ A = B C = & D $'
+    ),
+})
+
 return helper.test_set

@@ -28,6 +28,16 @@ M.setup = function(args)
     vim.api.nvim_create_user_command('TypstarToggleSnippets', autosnippets.toggle_autosnippets, {})
     vim.api.nvim_create_user_command('TypstarSmartJump', function() M.smart_jump(1) end, {})
     vim.api.nvim_create_user_command('TypstarSmartJumpBack', function() M.smart_jump(-1) end, {})
+    vim.api.nvim_create_user_command(
+        'TypstarAlignMoveLeft',
+        function() require('typstar.snippets.auto-align').move_ampersand_left() end,
+        {}
+    )
+    vim.api.nvim_create_user_command(
+        'TypstarAlignMoveRight',
+        function() require('typstar.snippets.auto-align').move_ampersand_right() end,
+        {}
+    )
 
     vim.api.nvim_create_user_command('TypstarInsertExcalidraw', drawings.insert_obsidian_excalidraw, {})
     vim.api.nvim_create_user_command('TypstarInsertRnote', drawings.insert_rnote, {})
