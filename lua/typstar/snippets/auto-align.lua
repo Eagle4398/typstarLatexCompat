@@ -660,7 +660,7 @@ local function move_prev_ampersand_right(opts)
 end
 
 local M = {
-    helper.snip('(\\S)\\s+ali', '<> \\\n <> & <>', { helper.cap(1), i(1, '='), tp.visual(2) }, in_math, nil, {
+    helper.snip('(\\S)\\s+ali', '<> \\\n<> & <>', { helper.cap(1), i(1, '='), tp.visual(2) }, in_math, nil, {
         wordTrig = false,
         callbacks = {
             [1] = {
