@@ -100,8 +100,11 @@ local function get_root_node(bufnr, cursor)
 end
 
 --- Walk children of `node` in-order without recursing into opaque subgroups
---- (group, call, apply). Optionally prunes subtrees outside [start_pos, end_pos).
---- Stops early if `visitor` returns true.
+--- (group, call, apply) or inside atomic dotted-symbol nodes (field).
+--- Pre-filters TS nodes by opaque/atomic rules and optional [start_pos, end_pos) range
+--- before invoking `visitor` so only relevant TS elements are checked.
+--- `visitor` may perform mutable state operations (e.g. collecting nodes or tracking
+--- a sliding window); returning `true` short-circuits the walk early.
 ---@param node TSNode
 ---@param visitor fun(child: TSNode, sr: integer, sc: integer, er: integer, ec: integer): boolean?
 ---@param opts? { start_pos?: integer[], end_pos?: integer[] }
@@ -130,7 +133,7 @@ local function walk_shallow(node, visitor, opts)
     return false
 end
 
---- Find the enclosing linebreak/container boundaries for a segment relative to cursor.
+--- Find the enclosing linebreak/container nodes for a segment relative to cursor.
 --- segment_offset = 0 returns the current segment; -1 returns the previous segment.
 ---@param root TSNode
 ---@param cursor integer[] 0-indexed { row, col }
@@ -150,6 +153,7 @@ local function get_segment_boundaries(root, cursor, segment_offset)
             return false
         end
 
+        -- Sliding window over all top-level linebreaks from the beginning of the container.
         if child:type() == 'linebreak' then
             prev2 = prev1
             prev1 = child
@@ -164,16 +168,20 @@ local function get_segment_boundaries(root, cursor, segment_offset)
     return prev1 or root, next1 or root
 end
 
+--- Convert segment boundary nodes into inner 0-indexed [start_pos, end_pos) buffer positions.
+--- Container delimiters (e.g. opening/closing `$` or `(` / `)`) sit on the container's outer
+--- range edges; stepping one column inward (+1 on start, -1 on end) prevents the opening or
+--- closing `$` from being mis-indexed as segment content and having `&` inserted at the wrong spot.
 ---@param container TSNode
----@param start_boundary TSNode
----@param end_boundary TSNode
+---@param start_node TSNode
+---@param end_node TSNode
 ---@return integer[], integer[]
-local function segment_bounds_to_positions(container, start_boundary, end_boundary)
-    local a_sr, a_sc, a_er, a_ec = start_boundary:range()
-    local start_pos = (start_boundary == container) and { a_sr, a_sc + 1 } or { a_er, a_ec }
+local function segment_bounds_to_positions(container, start_node, end_node)
+    local a_sr, a_sc, a_er, a_ec = start_node:range()
+    local start_pos = (start_node == container) and { a_sr, a_sc + 1 } or { a_er, a_ec }
 
-    local b_sr, b_sc, b_er, b_ec = end_boundary:range()
-    local end_pos = (end_boundary == container) and { b_er, math.max(0, b_ec - 1) } or { b_sr, b_sc }
+    local b_sr, b_sc, b_er, b_ec = end_node:range()
+    local end_pos = (end_node == container) and { b_er, math.max(0, b_ec - 1) } or { b_sr, b_sc }
 
     return start_pos, end_pos
 end
@@ -189,8 +197,8 @@ end
 ---@class SegmentContext
 ---@field bufnr integer
 ---@field container TSNode
----@field start_boundary TSNode
----@field end_boundary TSNode
+---@field start_node TSNode
+---@field end_node TSNode
 ---@field start_pos integer[]
 ---@field end_pos integer[]
 ---@field nodes SegmentNode[]
@@ -216,11 +224,12 @@ local function get_segment_context(opts)
     if not root then return nil end
 
     local segment_offset = opts.segment_offset or 0
-    local start_boundary, end_boundary = get_segment_boundaries(root, cursor, segment_offset)
-    if not start_boundary or not end_boundary then return nil end
+    local start_node, end_node = get_segment_boundaries(root, cursor, segment_offset)
+    if not start_node or not end_node then return nil end
 
-    local start_pos, end_pos = segment_bounds_to_positions(root, start_boundary, end_boundary)
+    local start_pos, end_pos = segment_bounds_to_positions(root, start_node, end_node)
 
+    -- Collect leaf (and atomic field) nodes within segment.
     ---@type SegmentNode[]
     local nodes = {}
     walk_shallow(root, function(child, sr, sc, er, ec)
@@ -239,8 +248,8 @@ local function get_segment_context(opts)
     return {
         bufnr = bufnr,
         container = root,
-        start_boundary = start_boundary,
-        end_boundary = end_boundary,
+        start_node = start_node,
+        end_node = end_node,
         start_pos = start_pos,
         end_pos = end_pos,
         nodes = nodes,
