@@ -267,13 +267,26 @@ local function sort_ops_desc(op_list)
     return sorted
 end
 
--- requires a complete list of operators
-local function max_match_from_ops(txt, op_list, sorted_ops)
+---@class OpMatch
+---@field [1] string Matched operator string
+---@field [2] integer 0-indexed byte offset within `txt`
+
+--- Extract non-overlapping maximal operator matches from `txt` in left-to-right order.
+--- Matches operators longest-first using a per-character boolean `claimed_chars` mask
+--- so longer operators (e.g. `<==>`) claim their character span before shorter substring
+--- operators (e.g. `==>`, `<==`, `=`) can match the same characters.
+---@param txt string
+---@param op_list? string[]
+---@param sorted_ops? string[] Pre-sorted longest-first operator list (avoids re-sorting)
+---@return OpMatch[]
+local function extract_maximal_op_matches(txt, op_list, sorted_ops)
     if not sorted_ops then sorted_ops = op_list and sort_ops_desc(op_list) or {} end
+    ---@type OpMatch[]
     local results = {}
-    local matched_mask = {}
+    -- Per-character boolean mask tracking which 1-indexed positions in `txt` are already claimed.
+    local claimed_chars = {}
     for j = 1, #txt do
-        matched_mask[j] = false
+        claimed_chars[j] = false
     end
     for _, op in ipairs(sorted_ops) do
         local start_search = 1
@@ -281,19 +294,19 @@ local function max_match_from_ops(txt, op_list, sorted_ops)
             local idx = txt:find(op, start_search, true)
             if not idx then break end
 
-            local already_matched = false
+            local already_claimed = false
             for pos = idx, idx + #op - 1 do
-                if matched_mask[pos] then
-                    already_matched = true
+                if claimed_chars[pos] then
+                    already_claimed = true
                     break
                 end
             end
 
-            if not already_matched then
+            if not already_claimed then
                 table.insert(results, { op, (idx - 1) })
-                -- Claim characters to prevent shorter operators from matching same spot.
+                -- Claim matched character span to prevent shorter operators from matching the same spot.
                 for pos = idx, idx + #op - 1 do
-                    matched_mask[pos] = true
+                    claimed_chars[pos] = true
                 end
             end
             start_search = idx + 1
@@ -311,6 +324,8 @@ end
 ---@field end_col integer 0-indexed end column (exclusive)
 
 --- Extract all operator match locations from a segment context in document order.
+--- Inspects each node's full text (e.g. `"<==>"`, `"="`, `"+"`) with maximal matching
+--- so shorter operators (`"==>"`, `"="`) do not falsely match inside longer ones (`"<==>"`).
 ---@param ctx SegmentContext
 ---@param op_list string[]
 ---@return AttachSlot[]
@@ -320,7 +335,7 @@ local function get_op_locations(ctx, op_list)
     local locations = {}
 
     for _, seg_node in ipairs(ctx.nodes) do
-        local matches = max_match_from_ops(seg_node.text, nil, sorted_ops)
+        local matches = extract_maximal_op_matches(seg_node.text, nil, sorted_ops)
         for _, match in ipairs(matches) do
             local op = match[1]
             local col = seg_node.sc + match[2]
@@ -337,7 +352,8 @@ local function get_op_locations(ctx, op_list)
     return locations
 end
 
---- Find the line-start prepend slot (before the first non-whitespace char in the segment).
+--- Get absolute buffer position (AttachSlot) before the leading non-whitespace
+--- character in the segment (not directly transparent within TS).
 ---@param ctx SegmentContext
 ---@return AttachSlot?
 local function get_prepend_location(ctx)
@@ -473,7 +489,7 @@ local function choose_attach_slot_index(slots, trigger_text, op_classes)
     if #slots == 0 or #op_classes == 0 then return nil end
 
     local all_ops = flatten_op_classes(op_classes)
-    local op_match = max_match_from_ops(trigger_text, all_ops)
+    local op_match = extract_maximal_op_matches(trigger_text, all_ops)
     local trigger_op = (op_match and op_match[1]) and op_match[1][1] or trigger_text
 
     local class_idx, class_ops = find_op_class(trigger_op, op_classes)
