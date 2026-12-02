@@ -19,28 +19,30 @@ helper:add_cases('auto_align_context', {
     ['no_expand_no_operator'] = function() helper:test_snip_math('ali') end,
 })
 
-function ali_wrapper(string1, string2, changeop)
-    helper:set_buffer(string1)
-    helper.child.bo.filetype = 'typst'
-    helper.child.cmd('startinsert')
-    helper.child.cmd('lua vim.treesitter.get_parser():parse()')
+local function ali_wrapper(string1, string2, changeop)
+    return function()
+        helper:set_buffer(string1)
+        helper.child.bo.filetype = 'typst'
+        helper.child.cmd('startinsert')
+        helper.child.cmd('lua vim.treesitter.get_parser():parse()')
 
-    local input = ' ali'
-    for i = 1, #input do
-        pcall(helper.child.type_keys, 3, string.char(input:byte(i)))
-    end
-
-    if changeop then
-        for i = 1, #changeop do
-            pcall(helper.child.type_keys, 3, string.char(changeop:byte(i)))
+        local input = ' ali'
+        for i = 1, #input do
+            pcall(helper.child.type_keys, 3, string.char(input:byte(i)))
         end
+
+        if changeop then
+            for i = 1, #changeop do
+                pcall(helper.child.type_keys, 3, string.char(changeop:byte(i)))
+            end
+        end
+
+        helper:jump()
+        helper.child.cmd('lua vim.wait(20, function() return false end)')
+        local buf = table.concat(helper.child.api.nvim_buf_get_lines(0, 0, -1, true), '\n')
+
+        helper.eq(buf, string2)
     end
-
-    helper:jump()
-    helper.child.cmd('lua vim.wait(20, function() return false end)')
-    local buf = table.concat(helper.child.api.nvim_buf_get_lines(0, 0, -1, true), '\n')
-
-    helper.eq(buf, string2)
 end
 
 helper:add_cases('auto_align_callback', {
