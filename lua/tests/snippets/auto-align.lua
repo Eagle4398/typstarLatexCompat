@@ -135,6 +135,21 @@ helper:add_cases('auto_align_move_ampersand', {
         { 'TypstarAlignMoveLeft', 'TypstarAlignMoveLeft' },
         '$ A = & B and C arrow.r.double D = E $'
     ),
+    ['move_prev_left_from_next_line'] = move_wrapper(
+        '$\\\n  A = B <==> & C = D \\\n  ==> & E\\C\\\n$',
+        { 'TypstarAlignMovePrevLeft' },
+        '$\\\n  A = & B <==> C = D \\\n  ==> & E\\\n$'
+    ),
+    ['move_prev_right_from_next_line'] = move_wrapper(
+        '$\\\n  & A = B <==> C = D \\\n  ==> & E\\C\\\n$',
+        { 'TypstarAlignMovePrevRight', 'TypstarAlignMovePrevRight' },
+        '$\\\n  A = B <==> & C = D \\\n  ==> & E\\\n$'
+    ),
+    ['move_prev_noop_when_no_previous_segment'] = move_wrapper(
+        '$ A = & B\\C $',
+        { 'TypstarAlignMovePrevLeft' },
+        '$ A = & B $'
+    ),
 })
 
 helper:add_cases('auto_align_three_classes', {

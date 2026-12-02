@@ -152,7 +152,7 @@ local function get_segment_boundaries(root, cursor, segment_offset)
     local prev2, prev1, next1 = nil, nil, nil
 
     walk_shallow(root, function(child, sr, sc)
-        if pos_gt(sr, sc, cursor[1], cursor[2]) then
+        if pos_ge(sr, sc, cursor[1], cursor[2]) then
             if segment_offset < 0 then return true end
             if child:type() == 'linebreak' then
                 next1 = child
@@ -663,6 +663,18 @@ local function move_ampersand_left(opts) return move_ampersand(-1, opts) end
 ---@return boolean
 local function move_ampersand_right(opts) return move_ampersand(1, opts) end
 
+---@param opts? MoveAmpersandOpts
+---@return boolean
+local function move_prev_ampersand_left(opts)
+    return move_ampersand(-1, vim.tbl_extend('force', opts or {}, { segment_offset = -1 }))
+end
+
+---@param opts? MoveAmpersandOpts
+---@return boolean
+local function move_prev_ampersand_right(opts)
+    return move_ampersand(1, vim.tbl_extend('force', opts or {}, { segment_offset = -1 }))
+end
+
 local M = {
     helper.snip('(\\S)\\s+ali', '<> \\\n <> & <>', { helper.cap(1), i(1, '='), tp.visual(2) }, in_math, nil, {
         wordTrig = false,
@@ -693,5 +705,7 @@ M.align_previous_segment = align_previous_segment
 M.move_ampersand = move_ampersand
 M.move_ampersand_left = move_ampersand_left
 M.move_ampersand_right = move_ampersand_right
+M.move_prev_ampersand_left = move_prev_ampersand_left
+M.move_prev_ampersand_right = move_prev_ampersand_right
 
 return M

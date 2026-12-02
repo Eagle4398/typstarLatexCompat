@@ -38,6 +38,16 @@ M.setup = function(args)
         function() require('typstar.snippets.auto-align').move_ampersand_right() end,
         {}
     )
+    vim.api.nvim_create_user_command(
+        'TypstarAlignMovePrevLeft',
+        function() require('typstar.snippets.auto-align').move_prev_ampersand_left() end,
+        {}
+    )
+    vim.api.nvim_create_user_command(
+        'TypstarAlignMovePrevRight',
+        function() require('typstar.snippets.auto-align').move_prev_ampersand_right() end,
+        {}
+    )
 
     vim.api.nvim_create_user_command('TypstarInsertExcalidraw', drawings.insert_obsidian_excalidraw, {})
     vim.api.nvim_create_user_command('TypstarInsertRnote', drawings.insert_rnote, {})
