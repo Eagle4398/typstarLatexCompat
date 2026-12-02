@@ -338,6 +338,75 @@ end
 ---@return AttachSlot[]
 local function find_ampersands(ctx) return get_op_locations(ctx, { '&' }) end
 
+--- Edit the buffer to insert '&' at the given AttachSlot.
+---@param bufnr integer
+---@param slot AttachSlot
+---@param opts? { defer?: boolean }
+---@return boolean
+local function attach_ampersand(bufnr, slot, opts)
+    local line = vim.api.nvim_buf_get_lines(bufnr, slot.row, slot.row + 1, false)[1]
+    if not line then return false end
+
+    local outline
+    if slot.kind == 'after_op' then
+        outline = line:sub(1, slot.end_col) .. ' &' .. line:sub(slot.end_col + 1)
+    else
+        outline = line:sub(1, slot.col) .. '& ' .. line:sub(slot.col + 1)
+    end
+
+    local function apply() vim.api.nvim_buf_set_lines(bufnr, slot.row, slot.row + 1, false, { outline }) end
+
+    if opts and opts.defer then
+        vim.defer_fn(apply, 1)
+    else
+        apply()
+    end
+    return true
+end
+
+--- Edit the buffer to insert '&' at `slots[index]`.
+---@param bufnr integer
+---@param slots AttachSlot[]
+---@param index integer
+---@param opts? { defer?: boolean }
+---@return boolean
+local function attach_ampersand_at(bufnr, slots, index, opts)
+    local slot = slots[index]
+    if not slot then return false end
+    return attach_ampersand(bufnr, slot, opts)
+end
+
+--- Edit the buffer to remove an existing '&' while preserving indentation and spacing.
+---@param bufnr integer
+---@param amp AttachSlot
+---@return boolean
+local function remove_ampersand(bufnr, amp)
+    local line = vim.api.nvim_buf_get_lines(bufnr, amp.row, amp.row + 1, false)[1]
+    if not line then return false end
+
+    local col = amp.col
+    local before = line:sub(1, col)
+    local after = line:sub(col + 2)
+    local prev_is_space = col > 0 and line:sub(col, col) == ' '
+    local next_is_space = line:sub(col + 2, col + 2) == ' '
+
+    local outline
+    if prev_is_space and next_is_space then
+        if before:match('^%s*$') then
+            outline = before .. after:sub(2)
+        else
+            outline = before:sub(1, -2) .. after
+        end
+    elseif col == 0 and next_is_space then
+        outline = after:sub(2)
+    else
+        outline = before .. after
+    end
+
+    vim.api.nvim_buf_set_lines(bufnr, amp.row, amp.row + 1, false, { outline })
+    return true
+end
+
 return {
     helper.snip('(\\S)\\s+ali', '<> \\\n <> & <>', { helper.cap(1), i(1, '='), tp.visual(2) }, in_math, nil, {
         wordTrig = false,
@@ -391,21 +460,7 @@ return {
                     if not target and slots[1] and slots[1].kind == 'prepend' then target = slots[1] end
                     if not target then return end
 
-                    local row = target.row
-                    local line = vim.api.nvim_buf_get_lines(ctx.bufnr, row, row + 1, false)[1]
-                    if not line then return end
-
-                    local outline
-                    if target.kind == 'after_op' then
-                        outline = line:sub(1, target.end_col) .. ' &' .. line:sub(target.end_col + 1)
-                    else
-                        outline = line:sub(1, target.col) .. '& ' .. line:sub(target.col + 1)
-                    end
-
-                    vim.defer_fn(
-                        function() vim.api.nvim_buf_set_lines(ctx.bufnr, row, row + 1, false, { outline }) end,
-                        1
-                    )
+                    attach_ampersand(ctx.bufnr, target, { defer = true })
                 end,
             },
         },
