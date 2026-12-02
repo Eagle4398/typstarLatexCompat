@@ -29,11 +29,14 @@ local default_config = {
     },
     auto_align = {
         -- Operator precedence classes from highest to lowest.
-        -- Higher classes align to the first match; the lowest class aligns to the last match.
+        -- Each class pairs its operators with `attach_to_last` (false = first match, true = last match).
         op_classes = {
-            { '<==>', '==>', '<==', 'arrow.l.r.double', 'arrow.r.double', 'arrow.l.double' },
-            { 'and', 'or', 'xor' },
-            { '>=', '<=', '=' },
+            {
+                ops = { '<==>', '==>', '<==', 'arrow.l.r.double', 'arrow.r.double', 'arrow.l.double' },
+                attach_to_last = false,
+            },
+            { ops = { 'and', 'or', 'xor' }, attach_to_last = false },
+            { ops = { '>=', '<=', '=' }, attach_to_last = true },
         },
     },
     snippets = {

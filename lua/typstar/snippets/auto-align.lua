@@ -5,25 +5,33 @@ local tp = require('typstar.autosnippets')
 local in_math = tp.in_math
 local i = ls.insert_node
 
+---@class OpClass
+---@field ops string[]
+---@field attach_to_last boolean
+
+---@type OpClass[]
 local DEFAULT_OP_CLASSES = {
-    { '<==>', '==>', '<==', 'arrow.l.r.double', 'arrow.r.double', 'arrow.l.double' },
-    { 'and', 'or', 'xor' },
-    { '>=', '<=', '=' },
+    {
+        ops = { '<==>', '==>', '<==', 'arrow.l.r.double', 'arrow.r.double', 'arrow.l.double' },
+        attach_to_last = false,
+    },
+    { ops = { 'and', 'or', 'xor' }, attach_to_last = false },
+    { ops = { '>=', '<=', '=' }, attach_to_last = true },
 }
 
----@return string[][]
+---@return OpClass[]
 local function get_op_classes()
     local aa = config.config and config.config.auto_align
     if aa and aa.op_classes and #aa.op_classes > 0 then return aa.op_classes end
     return DEFAULT_OP_CLASSES
 end
 
----@param op_classes string[][]
+---@param op_classes OpClass[]
 ---@return string[]
 local function flatten_op_classes(op_classes)
     local all = {}
     for _, cls in ipairs(op_classes) do
-        for _, op in ipairs(cls) do
+        for _, op in ipairs(cls.ops) do
             table.insert(all, op)
         end
     end
@@ -41,11 +49,11 @@ local function is_in_list(val, list)
 end
 
 ---@param op string?
----@param op_classes string[][]
----@return integer?, string[]?
+---@param op_classes OpClass[]
+---@return integer?, OpClass?
 local function find_op_class(op, op_classes)
-    for idx, cls in ipairs(op_classes) do
-        if is_in_list(op, cls) then return idx, cls end
+    for precedence, cls in ipairs(op_classes) do
+        if is_in_list(op, cls.ops) then return precedence, cls end
     end
     return nil, nil
 end
@@ -479,11 +487,11 @@ end
 
 --- Choose which attach slot index to align to given the triggering operator text
 --- and ordered operator precedence classes (highest precedence first).
---- Higher classes align to the first matching operator; the lowest class aligns to
---- the last matching operator. Falls back to the prepend slot if none match.
+--- Scans forward or backward depending on the matched class's `attach_to_last` flag,
+--- falling back to the prepend slot if no operator in that class is present.
 ---@param slots AttachSlot[]
 ---@param trigger_text string
----@param op_classes string[][]
+---@param op_classes OpClass[]
 ---@return integer?
 local function choose_attach_slot_index(slots, trigger_text, op_classes)
     if #slots == 0 or #op_classes == 0 then return nil end
@@ -492,21 +500,16 @@ local function choose_attach_slot_index(slots, trigger_text, op_classes)
     local op_match = extract_maximal_op_matches(trigger_text, all_ops)
     local trigger_op = (op_match and op_match[1]) and op_match[1][1] or trigger_text
 
-    local class_idx, class_ops = find_op_class(trigger_op, op_classes)
-    if not class_idx or not class_ops then
-        class_idx = #op_classes
-        class_ops = op_classes[#op_classes]
-    end
+    local _, op_class = find_op_class(trigger_op, op_classes)
+    if not op_class then op_class = op_classes[#op_classes] end
 
-    if class_idx < #op_classes then
-        for idx, slot in ipairs(slots) do
-            if slot.kind == 'after_op' and is_in_list(slot.op, class_ops) then return idx end
-        end
-    else
-        for idx = #slots, 1, -1 do
-            local slot = slots[idx]
-            if slot.kind == 'after_op' and is_in_list(slot.op, class_ops) then return idx end
-        end
+    local from, to, step = 1, #slots, 1
+    if op_class.attach_to_last then
+        from, to, step = #slots, 1, -1
+    end
+    for idx = from, to, step do
+        local slot = slots[idx]
+        if slot.kind == 'after_op' and is_in_list(slot.op, op_class.ops) then return idx end
     end
 
     if slots[1] and slots[1].kind == 'prepend' then return 1 end
