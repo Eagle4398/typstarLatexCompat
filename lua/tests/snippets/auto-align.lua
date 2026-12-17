@@ -178,6 +178,52 @@ helper:add_cases('auto_align_move_ampersand', {
         { 'TypstarAlignMovePrevLeft' },
         '$ A = & B $'
     ),
+    ['move_rightmost_left_to_left_chunk_and_clamp'] = move_wrapper('$ <==> && x^2 - 5x + & 6 = 0\\C $', {
+        'TypstarAlignMoveLeft',
+        'TypstarAlignMoveLeft',
+        'TypstarAlignMoveLeft',
+    }, '$ <==> && & x^2 - 5x + 6 = 0 $'),
+    ['move_rightmost_right_from_left_chunk'] = move_wrapper('$ <==> && & x^2 - 5x + 6 = 0\\C $', {
+        'TypstarAlignMoveRight',
+        'TypstarAlignMoveRight',
+        'TypstarAlignMoveRight',
+        'TypstarAlignMoveRight',
+    }, '$ <==> && x^2 - 5x + 6 = & 0 $'),
+    ['move_rightmost_between_slots_left'] = move_wrapper(
+        '$ <==> && x^2 - 5x + 6 & = 0\\C $',
+        { 'TypstarAlignMoveLeft' },
+        '$ <==> && x^2 - 5x + & 6 = 0 $'
+    ),
+    ['move_rightmost_between_slots_right'] = move_wrapper(
+        '$ <==> && x^2 - 5x + 6 & = 0\\C $',
+        { 'TypstarAlignMoveRight' },
+        '$ <==> && x^2 - 5x + 6 = & 0 $'
+    ),
+    ['move_rightmost_ignores_ops_before_left_chunk'] = move_wrapper(
+        '$ A = B && x = & C\\C $',
+        { 'TypstarAlignMoveLeft', 'TypstarAlignMoveLeft' },
+        '$ A = B && & x = C $'
+    ),
+    ['move_prev_rightmost_with_two_chunks'] = move_wrapper(
+        '$\\\n       && x^2 - 5x + 6 & = 0 \\\n  <==> &&            x & = 5/2\\C\\\n$',
+        { 'TypstarAlignMovePrevLeft' },
+        '$\\\n       && x^2 - 5x + & 6 = 0 \\\n  <==> &&            x & = 5/2\\\n$'
+    ),
+    ['move_single_double_ampersand_chunk'] = move_wrapper(
+        '$ A = && B + C\\C $',
+        { 'TypstarAlignMoveRight' },
+        '$ A = B + && C $'
+    ),
+    ['move_single_double_ampersand_chunk_to_prepend'] = move_wrapper(
+        '$ A = && B + C\\C $',
+        { 'TypstarAlignMoveLeft', 'TypstarAlignMoveLeft' },
+        '$ && A = B + C $'
+    ),
+    ['move_rightmost_with_three_chunks_clamps_at_middle_chunk'] = move_wrapper(
+        '$ &&& a && b = & c\\C $',
+        { 'TypstarAlignMoveLeft', 'TypstarAlignMoveLeft' },
+        '$ &&& a && & b = c $'
+    ),
 })
 
 helper:add_cases('auto_align_three_classes', {

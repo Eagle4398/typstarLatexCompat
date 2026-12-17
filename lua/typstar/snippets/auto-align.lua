@@ -548,23 +548,24 @@ local function is_only_whitespace_between(bufnr, r1, c1, r2, c2)
     return true
 end
 
----@param amps AttachSlot[]
----@param cursor integer[] 0-indexed { row, col }
----@return AttachSlot?
-local function find_nearest_ampersand(amps, cursor)
-    if #amps == 0 then return nil end
-    if #amps == 1 then return amps[1] end
+--- Return valid attach slots for moving an ampersand chunk.
+--- When `left_amp` is present (another ampersand chunk sits to the left),
+--- movement is bounded on the left by `left_amp` itself followed by operator
+--- slots strictly after `left_amp`. Otherwise all attach slots in the segment
+--- (starting with prepend) are valid.
+---@param ctx SegmentContext
+---@param op_list string[]
+---@param left_amp? AttachSlot
+---@return AttachSlot[]
+local function get_move_slots(ctx, op_list, left_amp)
+    if not left_amp then return get_attach_slots(ctx, op_list) end
 
-    local best = amps[1]
-    local best_dist = math.huge
-    for _, amp in ipairs(amps) do
-        local dist = math.abs(amp.row - cursor[1]) * 10000 + math.abs(amp.col - cursor[2])
-        if dist < best_dist then
-            best_dist = dist
-            best = amp
-        end
+    ---@type AttachSlot[]
+    local slots = { left_amp }
+    for _, loc in ipairs(get_op_locations(ctx, op_list)) do
+        if pos_ge(loc.row, loc.col, left_amp.row, left_amp.end_col) then table.insert(slots, loc) end
     end
-    return best
+    return slots
 end
 
 --- Determine the target slot index when moving `amp` left (dir < 0) or right (dir > 0)
@@ -615,8 +616,9 @@ end
 ---@field cursor? integer[]
 ---@field segment_offset? integer
 
---- Move the ampersand in the current (or offset) segment one attach slot left (dir < 0)
---- or right (dir > 0), ignoring operator precedence classes.
+--- Move the rightmost ampersand chunk in the current (or offset) segment one attach slot
+--- left (dir < 0) or right (dir > 0), ignoring operator precedence classes.
+--- When multiple ampersand chunks exist in the segment, movement stops at the preceding chunk.
 ---@param dir integer
 ---@param opts? MoveAmpersandOpts
 ---@return boolean
@@ -632,17 +634,11 @@ local function move_ampersand(dir, opts)
     local amps = find_ampersands(ctx)
     if #amps == 0 then return false end
 
-    local cursor = opts.cursor
-    if not cursor then
-        local r, c = unpack(vim.api.nvim_win_get_cursor(0))
-        cursor = { r - 1, c }
-    end
-
-    local amp = find_nearest_ampersand(amps, cursor)
-    if not amp then return false end
+    local amp = amps[#amps]
+    local left_amp = #amps >= 2 and amps[#amps - 1] or nil
 
     local all_ops = flatten_op_classes(get_op_classes())
-    local slots = get_attach_slots(ctx, all_ops)
+    local slots = get_move_slots(ctx, all_ops, left_amp)
     local target_idx = resolve_move_target_index(ctx.bufnr, amp, slots, dir)
     if not target_idx then return false end
 
@@ -652,8 +648,10 @@ local function move_ampersand(dir, opts)
     local ctx_after = get_segment_context({ bufnr = ctx.bufnr, cursor = probe_cursor, segment_offset = 0 })
     if not ctx_after then return false end
 
-    local slots_after = get_attach_slots(ctx_after, all_ops)
-    return attach_ampersand_at(ctx_after.bufnr, slots_after, target_idx)
+    local amps_after = find_ampersands(ctx_after)
+    local left_amp_after = #amps_after >= 1 and amps_after[#amps_after] or nil
+    local slots_after = get_move_slots(ctx_after, all_ops, left_amp_after)
+    return attach_ampersand_at(ctx_after.bufnr, slots_after, target_idx, { text = amp.text or amp.op })
 end
 
 ---@param opts? MoveAmpersandOpts
