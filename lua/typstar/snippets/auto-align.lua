@@ -239,18 +239,28 @@ local function get_segment_context(opts)
     local start_pos, end_pos = segment_bounds_to_positions(root, start_node, end_node)
 
     -- Collect leaf (and atomic field) nodes within segment.
+    -- Typst tree-sitter emits each '&' as its own `align` leaf, so coalesce
+    -- directly contiguous '&' leaves into a single chunk ('&&', '&&&', ...).
     ---@type SegmentNode[]
     local nodes = {}
     walk_shallow(root, function(child, sr, sc, er, ec)
         if child:child_count() == 0 or ATOMIC_NODE_TYPES[child:type()] then
-            table.insert(nodes, {
-                node = child,
-                text = vim.treesitter.get_node_text(child, bufnr),
-                sr = sr,
-                sc = sc,
-                er = er,
-                ec = ec,
-            })
+            local text = vim.treesitter.get_node_text(child, bufnr)
+            local prev = nodes[#nodes]
+            if text == '&' and prev and prev.text:match('^&+$') and prev.er == sr and prev.ec == sc then
+                prev.text = prev.text .. '&'
+                prev.er = er
+                prev.ec = ec
+            else
+                table.insert(nodes, {
+                    node = child,
+                    text = text,
+                    sr = sr,
+                    sc = sc,
+                    er = er,
+                    ec = ec,
+                })
+            end
         end
     end, { start_pos = start_pos, end_pos = end_pos })
 
@@ -312,6 +322,7 @@ end
 ---@class AttachSlot
 ---@field kind 'prepend' | 'after_op'
 ---@field op string?
+---@field text string?
 ---@field row integer 0-indexed buffer row
 ---@field col integer 0-indexed start column
 ---@field end_col integer 0-indexed end column (exclusive)
@@ -334,6 +345,7 @@ local function get_op_locations(ctx, op_list)
             table.insert(locations, {
                 kind = 'after_op',
                 op = op,
+                text = seg_node.text,
                 row = seg_node.sr,
                 col = seg_node.sc,
                 end_col = seg_node.ec,
@@ -392,15 +404,18 @@ local function get_attach_slots(ctx, op_list)
     return slots
 end
 
---- Find all existing '&' locations in a segment.
+local AMPERSAND_OPS = { '&', '&&', '&&&' }
+
+--- Find all existing ampersand chunks ('&', '&&', '&&&', ...) in a segment.
 ---@param ctx SegmentContext
 ---@return AttachSlot[]
-local function find_ampersands(ctx) return get_op_locations(ctx, { '&' }) end
+local function find_ampersands(ctx) return get_op_locations(ctx, AMPERSAND_OPS) end
 
 ---@class AttachOpts
 ---@field defer? boolean
+---@field text? string
 
---- Edit the buffer to insert '&' at the given AttachSlot.
+--- Edit the buffer to insert an ampersand chunk (default `'&'`) at the given AttachSlot.
 ---@param bufnr integer
 ---@param slot AttachSlot
 ---@param opts? AttachOpts
@@ -409,11 +424,12 @@ local function attach_ampersand(bufnr, slot, opts)
     local line = vim.api.nvim_buf_get_lines(bufnr, slot.row, slot.row + 1, false)[1]
     if not line then return false end
 
+    local amp_text = (opts and opts.text) or '&'
     local outline
     if slot.kind == 'after_op' then
-        outline = line:sub(1, slot.end_col) .. ' &' .. line:sub(slot.end_col + 1)
+        outline = line:sub(1, slot.end_col) .. ' ' .. amp_text .. line:sub(slot.end_col + 1)
     else
-        outline = line:sub(1, slot.col) .. '& ' .. line:sub(slot.col + 1)
+        outline = line:sub(1, slot.col) .. amp_text .. ' ' .. line:sub(slot.col + 1)
     end
 
     local function apply() vim.api.nvim_buf_set_lines(bufnr, slot.row, slot.row + 1, false, { outline }) end
@@ -438,7 +454,7 @@ local function attach_ampersand_at(bufnr, slots, index, opts)
     return attach_ampersand(bufnr, slot, opts)
 end
 
---- Edit the buffer to remove an existing '&' while preserving indentation and spacing.
+--- Edit the buffer to remove an existing ampersand chunk while preserving indentation and spacing.
 ---@param bufnr integer
 ---@param amp AttachSlot
 ---@return boolean
@@ -447,10 +463,11 @@ local function remove_ampersand(bufnr, amp)
     if not line then return false end
 
     local col = amp.col
+    local end_col = amp.end_col or (col + 1)
     local before = line:sub(1, col)
-    local after = line:sub(col + 2)
+    local after = line:sub(end_col + 1)
     local prev_is_space = col > 0 and line:sub(col, col) == ' '
-    local next_is_space = line:sub(col + 2, col + 2) == ' '
+    local next_is_space = line:sub(end_col + 1, end_col + 1) == ' '
 
     local outline
     if prev_is_space and next_is_space then

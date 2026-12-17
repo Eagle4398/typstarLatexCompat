@@ -87,6 +87,34 @@ local function move_wrapper(initial, commands, expected)
     end
 end
 
+local function find_amps_wrapper(initial, expected_ops)
+    return function()
+        helper:set_buffer(initial)
+        helper.child.bo.filetype = 'typst'
+        helper.child.cmd('lua vim.treesitter.get_parser():parse()')
+        local ops = helper.child.lua_get([[
+            (function()
+                local aa = require('typstar.snippets.auto-align')
+                local ctx = aa.get_segment_context({ segment_offset = 0 })
+                local amps = ctx and aa.find_ampersands(ctx) or {}
+                local res = {}
+                for _, amp in ipairs(amps) do
+                    table.insert(res, amp.text or amp.op)
+                end
+                return res
+            end)()
+        ]])
+        helper.eq(ops, expected_ops)
+    end
+end
+
+helper:add_cases('auto_align_find_ampersands', {
+    ['single_ampersand'] = find_amps_wrapper('$ x & = 0\\C $', { '&' }),
+    ['double_and_single_chunks'] = find_amps_wrapper('$ && x^2 - 5x + 6 & = 0\\C $', { '&&', '&' }),
+    ['triple_double_single_chunks'] = find_amps_wrapper('$ &&& a && b & c\\C $', { '&&&', '&&', '&' }),
+    ['spaced_ampersands_stay_separate'] = find_amps_wrapper('$ && & x = 0\\C $', { '&&', '&' }),
+})
+
 helper:add_cases('auto_align_move_ampersand', {
     ['move_left_ignores_op_classes'] = move_wrapper(
         '$ A = B <==> & C = D\\C $',
