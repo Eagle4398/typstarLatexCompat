@@ -4,6 +4,9 @@ local ls = require('luasnip')
 local tp = require('typstar.autosnippets')
 local in_math = tp.in_math
 local i = ls.insert_node
+local t = ls.text_node
+local d = ls.dynamic_node
+local sn = ls.snippet_node
 
 ---@class OpClass
 ---@field ops string[]
@@ -674,20 +677,51 @@ local function move_prev_ampersand_right(opts)
     return move_ampersand(1, vim.tbl_extend('force', opts or {}, { segment_offset = -1 }))
 end
 
+--- Build the ampersand tail of the `ali` snippet from the triggering segment's
+--- existing ampersand chunks (e.g. `&& ... & ...` -> ` && <i(1)> & <visual(2)>`).
+--- Falls back to a single ` & <visual(1)>` when no ampersands exist yet.
+--- Note: LuaSnip evaluates this dynamic node while the cursor is still at the
+--- snippet's start position (before the newly inserted `\`), so `segment_offset = 0`
+--- resolves to the segment being continued.
+---@return table
+local function build_align_tail()
+    local ctx = get_segment_context({ segment_offset = 0 })
+    local amps = ctx and find_ampersands(ctx) or {}
+    if #amps == 0 then return sn(nil, { t(' & '), tp.visual(1) }) end
+
+    local nodes = {}
+    for idx, amp in ipairs(amps) do
+        table.insert(nodes, t(' ' .. (amp.text or amp.op or '&') .. ' '))
+        if idx == #amps then
+            table.insert(nodes, tp.visual(idx))
+        else
+            table.insert(nodes, i(idx))
+        end
+    end
+    return sn(nil, nodes)
+end
+
 local M = {
-    helper.snip('(\\S)\\s+ali', '<> \\\n<> & <>', { helper.cap(1), i(1, '='), tp.visual(2) }, in_math, nil, {
-        wordTrig = false,
-        callbacks = {
-            [1] = {
-                post = function(snippet)
-                    local root = snippet.parent
-                    local first_node = root.insert_nodes and root.insert_nodes[1]
-                    local trigger_text = first_node and first_node:get_text()[1] or ''
-                    align_previous_segment(trigger_text, { defer = true })
-                end,
+    helper.snip(
+        '(\\S)\\s+ali',
+        '<> \\\n<><>',
+        { helper.cap(1), i(1, '='), d(2, build_align_tail, {}) },
+        in_math,
+        nil,
+        {
+            wordTrig = false,
+            callbacks = {
+                [1] = {
+                    post = function(snippet)
+                        local root = snippet.parent
+                        local first_node = root.insert_nodes and root.insert_nodes[1]
+                        local trigger_text = first_node and first_node:get_text()[1] or ''
+                        align_previous_segment(trigger_text, { defer = true })
+                    end,
+                },
             },
-        },
-    }),
+        }
+    ),
 }
 
 M.get_op_classes = get_op_classes

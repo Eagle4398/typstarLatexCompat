@@ -275,4 +275,52 @@ helper:add_cases('auto_align_three_classes', {
     ),
 })
 
+local function ali_multi_wrapper(initial, slots, expected)
+    return function()
+        helper:set_buffer(initial)
+        helper.child.bo.filetype = 'typst'
+        helper.child.cmd('startinsert')
+        helper.child.cmd('lua vim.treesitter.get_parser():parse()')
+
+        local input = ' ali'
+        for idx = 1, #input do
+            pcall(helper.child.type_keys, 3, string.char(input:byte(idx)))
+        end
+
+        for slot_idx, text in ipairs(slots) do
+            if slot_idx > 1 then helper:jump() end
+            for idx = 1, #text do
+                pcall(helper.child.type_keys, 3, string.char(text:byte(idx)))
+            end
+        end
+
+        helper.child.cmd('lua vim.wait(20, function() return false end)')
+        local buf = table.concat(helper.child.api.nvim_buf_get_lines(0, 0, -1, true), '\n')
+        helper.eq(buf, expected)
+    end
+end
+
+helper:add_cases('auto_align_multi_ampersand', {
+    ['double_and_single_chunks'] = ali_multi_wrapper(
+        '$\\\n  && x^2 - 5x + 6 & = 0\\C\\\n$',
+        { '<==>', 'x', '= 5/2' },
+        '$\\\n  && x^2 - 5x + 6 & = 0 \\\n  <==> && x & = 5/2\\\n$'
+    ),
+    ['chain_from_second_line'] = ali_multi_wrapper(
+        '$\\\n  && x^2 - 5x + 6 & = 0 \\\n  <==> && x & = 5/2\\C\\\n$',
+        { '<==>', 'x', 'in {2, 3}.' },
+        '$\\\n  && x^2 - 5x + 6 & = 0 \\\n  <==> && x & = 5/2 \\\n  <==> && x & in {2, 3}.\\\n$'
+    ),
+    ['single_double_ampersand_chunk'] = ali_multi_wrapper(
+        '$ && x = a\\C $',
+        { '<==>', 'y = b' },
+        '$ && x = a \\\n<==> && y = b $'
+    ),
+    ['triple_double_single_chunks'] = ali_multi_wrapper(
+        '$ &&& a && b & c\\C $',
+        { '==>', 'd', 'e', 'f' },
+        '$ &&& a && b & c \\\n==> &&& d && e & f $'
+    ),
+})
+
 return helper.test_set
