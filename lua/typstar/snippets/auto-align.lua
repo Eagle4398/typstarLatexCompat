@@ -680,12 +680,20 @@ end
 --- Build the ampersand tail of the `ali` snippet from the triggering segment's
 --- existing ampersand chunks (e.g. `&& ... & ...` -> ` && <i(1)> & <visual(2)>`).
 --- Falls back to a single ` & <visual(1)>` when no ampersands exist yet.
---- Note: LuaSnip evaluates this dynamic node while the cursor is still at the
---- snippet's start position (before the newly inserted `\`), so `segment_offset = 0`
---- resolves to the segment being continued.
+--- Note: LuaSnip evaluates this dynamic node while the cursor is at the snippet's
+--- start position (on `cap(1)`). Stepping past `cap(1)` onto the space before the
+--- newly inserted `\` ensures a trailing closing delimiter like `)` in `sqrt(...)`
+--- resolves to the enclosing container rather than the `call`/`group` node itself.
+---@param _ any
+---@param parent table
 ---@return table
-local function build_align_tail()
-    local ctx = get_segment_context({ segment_offset = 0 })
+local function build_align_tail(_, parent)
+    local cursor_row, cursor_col = unpack(vim.api.nvim_win_get_cursor(0))
+    local cap = parent and parent.captures and parent.captures[1] or ''
+    local ctx = get_segment_context({
+        cursor = { cursor_row - 1, cursor_col + #cap },
+        segment_offset = 0,
+    })
     local amps = ctx and find_ampersands(ctx) or {}
     if #amps == 0 then return sn(nil, { t(' & '), tp.visual(1) }) end
 

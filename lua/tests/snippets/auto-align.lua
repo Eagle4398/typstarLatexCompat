@@ -321,6 +321,16 @@ helper:add_cases('auto_align_multi_ampersand', {
         { '==>', 'd', 'e', 'f' },
         '$ &&& a && b & c \\\n==> &&& d && e & f $'
     ),
+    ['trailing_call_closing_paren'] = ali_multi_wrapper(
+        '  $\\\n       && x^2 -5x + 6 & = 0 \\\n  <==> &&           x & = 5/2 plus.minus sqrt(25/4 - 6)\\C\\\n$',
+        { '<==>', 'x', '= 5/2 plus.minus 1/2' },
+        '  $\\\n       && x^2 -5x + 6 & = 0 \\\n  <==> &&           x & = 5/2 plus.minus sqrt(25/4 - 6) \\\n  <==> && x & = 5/2 plus.minus 1/2\\\n$'
+    ),
+    ['trailing_subscript_group_closing_paren'] = ali_multi_wrapper(
+        '$\\\n  && a & = b + sum_(k = 0)\\C\\\n$',
+        { '<==>', 'a', '= c' },
+        '$\\\n  && a & = b + sum_(k = 0) \\\n  <==> && a & = c\\\n$'
+    ),
 })
 
 return helper.test_set
